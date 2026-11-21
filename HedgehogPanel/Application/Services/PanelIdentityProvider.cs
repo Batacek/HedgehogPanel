@@ -40,7 +40,7 @@ public class PanelIdentityProvider : IPanelIdentityProvider, IHostedService
         {
             Logger.Information(
                 "Generated new panel UUID: {PanelUuid}. Daemons paired with a previous identity " +
-                "will reject this panel until they are paired again.",
+                "will accept only a handshake from this panel until it is verified again with a new pairing code.",
                 identity.Uuid);
         }
         else
