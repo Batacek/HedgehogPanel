@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Persistence.PostgreSQL.Repositories;
 using HedgehogPanel.Infrastructure.Persistence.Store;
@@ -129,5 +130,30 @@ public class ServerEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         var entry = body.EnumerateArray().Single(e => e.GetProperty("name").GetString() == "BareServer");
         Assert.Equal(JsonValueKind.Null, entry.GetProperty("nodeUuid").ValueKind);
+    }
+
+    [Fact]
+    public async Task GetServers_ReportsHostnameDaemonPortAndDescription()
+    {
+        await _db.CleanDatabaseAsync();
+        var user = await EndpointTestSupport.SeedUserAsync(_db.ConnectionString, "srv_details");
+
+        var serverRepository = new ServerRepository(new EndpointTestConnectionFactory(_db.ConnectionString));
+        var server = new Server(Guid.NewGuid(), "DetailedServer", "detailed.hedgehog.batacek.eu",
+            daemonPort: 2222, description: "Hosts the survival world");
+        await serverRepository.CreateAsync(server);
+        await serverRepository.AssignToUserAsync(server.Guid, user.Guid);
+
+        var client = EndpointTestSupport.NewClient(_factory);
+        await EndpointTestSupport.LoginAsync(client, user.Username);
+
+        var response = await client.GetAsync("/api/servers");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var entry = body.EnumerateArray().Single(e => e.GetProperty("name").GetString() == "DetailedServer");
+        Assert.Equal("detailed.hedgehog.batacek.eu", entry.GetProperty("hostname").GetString());
+        Assert.Equal(2222, entry.GetProperty("daemonPort").GetInt32());
+        Assert.Equal("Hosts the survival world", entry.GetProperty("description").GetString());
     }
 }
