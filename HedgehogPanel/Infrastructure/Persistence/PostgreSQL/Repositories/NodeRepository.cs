@@ -126,6 +126,7 @@ public class NodeRepository : INodeRepository
             throw new DuplicateEntityException("Node", "name", node.Name);
         }
 
+        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "INSERT INTO nodes (uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen) VALUES (@id, @name, @ip, @port, @desc, @status, @daemonUuid, @daemonVersion, @protocolVersion, @token, @lastError, @lastSeen)";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", node.Guid);
@@ -197,6 +198,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
+        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
@@ -228,6 +230,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
+        // TODO: once the token is encrypted, match it by decrypting or comparing a keyed hash; a plain equality would stop working.
         const string sql = "UPDATE nodes SET status = @status, daemon_version = @daemonVersion, protocol_version = @protocolVersion, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id AND daemon_token = @token";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
@@ -270,6 +273,7 @@ public class NodeRepository : INodeRepository
 
     private Node MapNode(NpgsqlDataReader reader)
     {
+        // TODO: decrypt the daemon token (column 9) once it is encrypted at rest.
         return new Node(
             guid: reader.GetGuid(0),
             name: reader.GetString(1),
