@@ -168,27 +168,24 @@ public class NodeRepository : INodeRepository
             throw new DuplicateEntityException("Node", "name", node.Name);
         }
         
-        const string sql = "UPDATE nodes SET name = @name, ip_address = @ip, port = @port, description = @desc, status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
+        // Only the operator-editable columns. Pairing and daemon state belong to
+        // SavePairingAsync and SaveDaemonStateAsync; writing them here could put a stale
+        // token back over a pairing that completed after the node was read.
+        const string sql = "UPDATE nodes SET name = @name, ip_address = @ip, port = @port, description = @desc WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@name", node.Name);
         cmd.Parameters.AddWithValue("@ip", node.IpAddress);
         cmd.Parameters.AddWithValue("@port", node.Port);
         cmd.Parameters.AddWithValue("@desc", (object?)node.Description ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@status", node.Status.ToString());
-        cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@daemonVersion", (object?)node.DaemonVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@protocolVersion", (object?)node.ProtocolVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@token", (object?)node.DaemonToken ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
         cmd.Parameters.AddWithValue("@id", node.Guid);
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
-        
+
         if (result && _config.Cache.Enabled)
         {
+            // Dropped rather than replaced: the node passed in may carry older daemon
+            // state than the row, which this method does not write.
             _store.Remove<Node>(node.Guid);
-            _store.Set(node.Guid, node);
             InvalidateListCache();
         }
         
