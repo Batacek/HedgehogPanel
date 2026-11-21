@@ -264,23 +264,30 @@ public class NodeRepositoryTests
     }
 
     [Fact]
-    public async Task UpdateAsync_RoundTripsDaemonState()
+    public async Task UpdateAsync_LeavesPairingAndDaemonStateAlone()
     {
-        // Arrange
+        // Arrange - the node is read before the pairing completes, then edited from that stale copy.
         await _fixture.CleanDatabaseAsync();
-        var node = TestDataBuilder.CreateTestNode("PairedNode", "192.168.1.71", 50051);
+        var node = TestDataBuilder.CreateTestNode("EditedNode", "192.168.1.71", 50051);
         await _repository.CreateAsync(node);
+        var stale = await _repository.GetByGuidAsync(node.Guid);
+        Assert.NotNull(stale);
         var daemonUuid = Guid.NewGuid();
-        var paired = new Node(node.Guid, node.Name, node.IpAddress, node.Port,
+        await _repository.SavePairingAsync(new Node(node.Guid, node.Name, node.IpAddress, node.Port,
             status: NodeStatus.Online, daemonUuid: daemonUuid, daemonVersion: "0.1.0",
-            protocolVersion: "2.0.0", daemonToken: "token-value", lastError: "timed out");
+            protocolVersion: "2.0.0", daemonToken: "token-value", lastError: "timed out"));
 
         // Act
-        await _repository.UpdateAsync(paired);
+        await _repository.UpdateAsync(new Node(stale.Guid, "RenamedNode", "192.168.1.99", 50052,
+            description: "moved", status: stale.Status, daemonToken: stale.DaemonToken));
 
-        // Assert
+        // Assert - the editable fields changed and the pairing survived.
         var retrieved = await _repository.GetByGuidAsync(node.Guid);
         Assert.NotNull(retrieved);
+        Assert.Equal("RenamedNode", retrieved.Name);
+        Assert.Equal("192.168.1.99", retrieved.IpAddress);
+        Assert.Equal(50052, retrieved.Port);
+        Assert.Equal("moved", retrieved.Description);
         Assert.Equal(NodeStatus.Online, retrieved.Status);
         Assert.Equal(daemonUuid, retrieved.DaemonUuid);
         Assert.Equal("0.1.0", retrieved.DaemonVersion);
@@ -291,7 +298,7 @@ public class NodeRepositoryTests
     }
 
     [Fact]
-    public async Task UpdateAsync_TheSameDaemonOnTwoNodes_IsRejected()
+    public async Task SavePairingAsync_TheSameDaemonOnTwoNodes_IsRejected()
     {
         // Arrange - one daemon paired under two node rows would split its state.
         await _fixture.CleanDatabaseAsync();
@@ -300,11 +307,11 @@ public class NodeRepositoryTests
         var second = TestDataBuilder.CreateTestNode("SecondNode", "192.168.1.73", 50051);
         await _repository.CreateAsync(first);
         await _repository.CreateAsync(second);
-        await _repository.UpdateAsync(new Node(first.Guid, first.Name, first.IpAddress, first.Port, daemonUuid: daemonUuid));
+        await _repository.SavePairingAsync(new Node(first.Guid, first.Name, first.IpAddress, first.Port, daemonUuid: daemonUuid));
 
         // Act & Assert
         await Assert.ThrowsAsync<DatabaseConstraintException>(() =>
-            _repository.UpdateAsync(new Node(second.Guid, second.Name, second.IpAddress, second.Port, daemonUuid: daemonUuid)));
+            _repository.SavePairingAsync(new Node(second.Guid, second.Name, second.IpAddress, second.Port, daemonUuid: daemonUuid)));
     }
 
     [Fact]
@@ -438,7 +445,7 @@ public class NodeRepositoryTests
     }
 
     [Fact]
-    public async Task UpdateAsync_WithALastSeenInUtc_IsStored()
+    public async Task SavePairingAsync_WithALastSeenInUtc_IsStored()
     {
         // Npgsql refuses UTC values for a timestamp column unless the repository converts them.
         await _fixture.CleanDatabaseAsync();
@@ -446,7 +453,7 @@ public class NodeRepositoryTests
         await _repository.CreateAsync(node);
         node.UpdateStatus(NodeStatus.Online);
 
-        var result = await _repository.UpdateAsync(node);
+        var result = await _repository.SavePairingAsync(node);
 
         Assert.True(result);
         Assert.NotNull((await _repository.GetByGuidAsync(node.Guid))!.LastSeen);
