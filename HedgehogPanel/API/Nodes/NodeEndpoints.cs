@@ -109,8 +109,8 @@ public static class NodeEndpoints
                     return Results.NotFound(new { error = "Node not found" });
                 }
 
-                // Only the operator-editable fields come from the request; pairing state
-                // belongs to the pairing flow and has to survive an edit.
+                // Only the operator-editable fields come from the request. UpdateAsync writes
+                // nothing else, so pairing state belongs to the pairing flow and survives an edit.
                 var updatedNode = new Node(
                     guid: nodeGuid,
                     name: request.Name,
