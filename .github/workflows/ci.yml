@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: ${{ runner.os }}-nuget-
+
+      # The tests read their database settings from this file (not from environment variables).
+      # They create and use a database called hedgehog_test on the service above.
+      - name: Write the test configuration
+        run: |
+          cat > HedgehogPanel/.env <<'ENV'
+          DB_HOST=localhost
+          DB_PORT=5432
+          DB_NAME=hedgehog
+          DB_USER=postgres
+          DB_PASSWORD=postgres
+          JWT_SECRET=ci-only-jwt-secret-0123456789abcdef0123456789abcdef
+          ENV
+
+      - name: Restore
+        run: dotnet restore HedgehogPanel.sln
+
+      - name: Build
+        run: dotnet build HedgehogPanel.sln --no-restore --configuration Release
+
+      - name: Test
+        run: dotnet test HedgehogPanel.sln --no-build --configuration Release
