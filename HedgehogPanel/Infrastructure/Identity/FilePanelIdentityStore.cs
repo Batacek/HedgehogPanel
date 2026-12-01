@@ -73,7 +73,8 @@ public sealed class FilePanelIdentityStore : IPanelIdentityStore
         {
             throw new InvalidOperationException(
                 $"Identity file '{_path}' holds '{contents}', which is not a UUID. Correct it, or " +
-                "delete the file to start a new identity — every paired daemon then has to be paired again.");
+                "delete the file to start a new identity — every paired daemon then accepts only a handshake " +
+                "from this panel until it is verified again with a new pairing code.");
         }
 
         return uuid;

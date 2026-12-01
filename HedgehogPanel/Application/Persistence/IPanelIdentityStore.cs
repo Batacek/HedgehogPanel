@@ -14,7 +14,8 @@ public readonly record struct PanelIdentity(Guid Uuid, bool Created);
 /// Deliberately not the database. Daemons accept a panel only when the token and
 /// the panel UUID match, so keeping the UUID local means a copy of the database
 /// is not by itself enough to impersonate the panel: a fresh install pointed at
-/// the same database gets a new identity and has to be paired again.
+/// the same database gets a new identity. Daemons then limit it to a handshake until
+/// it is verified again with a new pairing code.
 /// </remarks>
 public interface IPanelIdentityStore
 {

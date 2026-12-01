@@ -146,6 +146,7 @@ public class NodeRepository : INodeRepository
             throw new DuplicateEntityException("Node", "name", node.Name);
         }
 
+        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "INSERT INTO nodes (uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen) VALUES (@id, @name, @ip, @port, @desc, @status, @daemonUuid, @daemonVersion, @protocolVersion, @token, @lastError, @lastSeen)";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", node.Guid);
@@ -188,27 +189,24 @@ public class NodeRepository : INodeRepository
             throw new DuplicateEntityException("Node", "name", node.Name);
         }
         
-        const string sql = "UPDATE nodes SET name = @name, ip_address = @ip, port = @port, description = @desc, status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
+        // Only the operator-editable columns. Pairing and daemon state belong to
+        // SavePairingAsync and SaveDaemonStateAsync; writing them here could put a stale
+        // token back over a pairing that completed after the node was read.
+        const string sql = "UPDATE nodes SET name = @name, ip_address = @ip, port = @port, description = @desc WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@name", node.Name);
         cmd.Parameters.AddWithValue("@ip", node.IpAddress);
         cmd.Parameters.AddWithValue("@port", node.Port);
         cmd.Parameters.AddWithValue("@desc", (object?)node.Description ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@status", node.Status.ToString());
-        cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@daemonVersion", (object?)node.DaemonVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@protocolVersion", (object?)node.ProtocolVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@token", (object?)node.DaemonToken ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
         cmd.Parameters.AddWithValue("@id", node.Guid);
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
-        
+
         if (result && _config.Cache.Enabled)
         {
+            // Dropped rather than replaced: the node passed in may carry older daemon
+            // state than the row, which this method does not write.
             _store.Remove<Node>(node.Guid);
-            _store.Set(node.Guid, node);
             InvalidateListCache();
         }
         
@@ -220,6 +218,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
+        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
@@ -251,6 +250,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
+        // TODO: once the token is encrypted, match it by decrypting or comparing a keyed hash; a plain equality would stop working.
         const string sql = "UPDATE nodes SET status = @status, daemon_version = @daemonVersion, protocol_version = @protocolVersion, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id AND daemon_token = @token";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
@@ -293,6 +293,7 @@ public class NodeRepository : INodeRepository
 
     private Node MapNode(NpgsqlDataReader reader)
     {
+        // TODO: decrypt the daemon token (column 9) once it is encrypted at rest.
         return new Node(
             guid: reader.GetGuid(0),
             name: reader.GetString(1),

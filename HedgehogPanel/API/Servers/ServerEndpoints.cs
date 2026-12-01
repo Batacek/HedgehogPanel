@@ -55,6 +55,9 @@ public static class ServerEndpoints
                     {
                         id = server.Guid.ToString(),
                         name = server.Name,
+                        hostname = server.Hostname,
+                        daemonPort = server.DaemonPort,
+                        description = server.Description,
                         owner = owner ?? "Unknown",
                         role = owner != null ? "Owner" : "Member",
                         status = server.Status.ToString(),
