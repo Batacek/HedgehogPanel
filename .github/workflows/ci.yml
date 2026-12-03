@@ -48,7 +48,6 @@ jobs:
           DB_NAME=hedgehog
           DB_USER=postgres
           DB_PASSWORD=postgres
-          JWT_SECRET=ci-only-jwt-secret-0123456789abcdef0123456789abcdef
           ENV
 
       - name: Restore
