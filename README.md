@@ -25,6 +25,21 @@ Hedgehog Panel consists of two main components:
 | Database  | PostgreSQL           |
 
 ---
+## Host names and cross-origin access
+
+The panel answers only to the host names it is told about. Out of the box that is the local machine (`localhost`, `127.0.0.1`, `[::1]`), so a panel reached by any other name, for example through a reverse proxy or over Tailscale, refuses every request with `400 Bad Request` until its name is added.
+
+Set both in the `Security` section of `appsettings.json`, or as environment variables:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__AllowedHosts` | `localhost;127.0.0.1;[::1]` | Host names the panel answers to, separated by semicolons, for example `panel.example.com;localhost`. `*` turns the check off and is logged as a warning |
+| `Security__Cors__Enabled` | `false` | Lets pages on other origins call the API. The panel's own pages do not need it |
+| `Security__Cors__AllowedOrigins__0`, `__1`, … | none | Origins allowed when CORS is enabled, for example `https://tools.example.com` |
+
+Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
+
+---
 ## Connecting a daemon to the panel
 
 A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
