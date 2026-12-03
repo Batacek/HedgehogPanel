@@ -12,7 +12,7 @@ namespace HedgehogPanel.Tests.Integration.TestFixtures;
 
 /// <summary>
 /// Boots the real application in-memory against the test PostgreSQL database.
-/// Database/JWT settings and the Development environment are exported as environment
+/// Database settings and the Development environment are exported as environment
 /// variables in the static constructor — before the host is built — because
 /// <c>ConfigLoader</c> reads them directly during startup and the cookie security
 /// policy depends on the environment being Development (so cookies work over HTTP).
@@ -21,14 +21,13 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>
 {
     static HedgehogWebApplicationFactory()
     {
-        // Database credentials and the JWT secret are taken from the project's .env file; the
+        // Database credentials are taken from the project's .env file (see TestDatabaseConfig).
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
         Environment.SetEnvironmentVariable("DB_HOST", TestDatabaseConfig.Host);
         Environment.SetEnvironmentVariable("DB_PORT", TestDatabaseConfig.Port.ToString());
         Environment.SetEnvironmentVariable("DB_USER", TestDatabaseConfig.Username);
         Environment.SetEnvironmentVariable("DB_PASSWORD", TestDatabaseConfig.Password);
         Environment.SetEnvironmentVariable("DB_NAME", TestDatabaseConfig.Database);
-        Environment.SetEnvironmentVariable("JWT_SECRET", TestDatabaseConfig.JwtSecret);
 
         // The background checks would change node status behind the tests' backs.
         Environment.SetEnvironmentVariable("Daemon__PollingEnabled", "false");
