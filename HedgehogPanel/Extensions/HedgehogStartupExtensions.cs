@@ -129,6 +129,12 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
+
+        // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
+        builder.Services.AddSingleton<PasswordPepper>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<PasswordPepper>());
+        builder.Services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
+
         builder.Services.AddSingleton<IAccountService, AccountService>();
         builder.Services.AddSingleton<IServerService, ServerService>();
         builder.Services.AddSingleton<IGroupService, GroupService>();
