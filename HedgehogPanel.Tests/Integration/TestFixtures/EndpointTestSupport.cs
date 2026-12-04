@@ -30,7 +30,7 @@ public static class EndpointTestSupport
         var username = Unique(prefix);
         var account = new Account(Guid.NewGuid(), username, $"{username}@hedgehog.batacek.eu");
         var repository = new AccountRepository(new EndpointTestConnectionFactory(connectionString));
-        await repository.CreateAsync(account, Password);
+        await repository.CreateAsync(account, TestPasswords.Hash(Password));
         return account;
     }
 
