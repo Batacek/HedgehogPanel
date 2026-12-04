@@ -34,9 +34,6 @@ public static class ConfigLoader
         
         var dbName = Environment.GetEnvironmentVariable("DB_NAME");
         if (!string.IsNullOrEmpty(dbName)) config.Database.Name = dbName;
-        
-        var jwtSecret = Environment.GetEnvironmentVariable("JWT_SECRET");
-        if (!string.IsNullOrEmpty(jwtSecret)) config.Auth.Jwt.Secret = jwtSecret;
 
         return config;
     }

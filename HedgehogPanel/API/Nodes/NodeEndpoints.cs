@@ -5,6 +5,7 @@ using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Domain.Entities;
+using HedgehogPanel.Domain.Exceptions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -87,10 +88,9 @@ public static class NodeEndpoints
                 Logger.Warning("Failed to create node: {Name}", request.Name);
                 return Results.BadRequest(new { error = "Failed to create node" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is DomainException or ArgumentException)
             {
-                Logger.Error(ex, "[POST /api/nodes] Failed to create node.");
-                return Results.BadRequest(new { error = ex.Message });
+                return Rejected(ex, "POST /api/nodes");
             }
         }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
@@ -141,43 +141,54 @@ public static class NodeEndpoints
                 Logger.Warning("Failed to update node: {NodeId}", nodeGuid);
                 return Results.BadRequest(new { error = "Failed to update node" });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is DomainException or ArgumentException)
             {
-                Logger.Error(ex, "[PUT /api/nodes/{Id}] Failed to update node.", id);
-                return Results.BadRequest(new { error = ex.Message });
+                return Rejected(ex, "PUT /api/nodes/{id}");
             }
         }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         // DELETE /api/nodes/{id} - Delete a node
+        // Unexpected failures are left to the global exception handler, which logs them
+        // and answers with a generic message.
         endpoints.MapDelete("/api/nodes/{id}", async (HttpContext ctx, INodeRepository nodeRepository, string id) =>
         {
-            try
+            if (!Guid.TryParse(id, out var nodeGuid))
             {
-                if (!Guid.TryParse(id, out var nodeGuid))
-                {
-                    return Results.BadRequest(new { error = "Invalid node ID" });
-                }
-
-                Logger.Debug("Deleting node: {NodeId}", nodeGuid);
-
-                var deleted = await nodeRepository.DeleteAsync(nodeGuid);
-                if (deleted)
-                {
-                    Logger.Information("Node deleted successfully: {NodeId}", nodeGuid);
-                    return Results.Ok(new { message = "Node deleted successfully" });
-                }
-
-                Logger.Warning("Failed to delete node or node not found: {NodeId}", nodeGuid);
-                return Results.NotFound(new { error = "Node not found" });
+                return Results.BadRequest(new { error = "Invalid node ID" });
             }
-            catch (Exception ex)
+
+            Logger.Debug("Deleting node: {NodeId}", nodeGuid);
+
+            var deleted = await nodeRepository.DeleteAsync(nodeGuid);
+            if (deleted)
             {
-                Logger.Error(ex, "[DELETE /api/nodes/{Id}] Failed to delete node.", id);
-                return Results.BadRequest(new { error = ex.Message });
+                Logger.Information("Node deleted successfully: {NodeId}", nodeGuid);
+                return Results.Ok(new { message = "Node deleted successfully" });
             }
+
+            Logger.Warning("Failed to delete node or node not found: {NodeId}", nodeGuid);
+            return Results.NotFound(new { error = "Node not found" });
         }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         return endpoints;
+    }
+
+    /// <summary>
+    /// Answers a node change that broke a rule. A domain rule, such as a unique name, explains
+    /// itself in words meant for the user; invalid arguments get a generic message, so the
+    /// names of parameters and other internals never reach the client. Any other exception is
+    /// not caught here and goes to the global exception handler.
+    /// </summary>
+    private static IResult Rejected(Exception ex, string route)
+    {
+        if (ex is DomainException)
+        {
+            Logger.Warning("[{Route}] Rejected: {Reason}", route, ex.Message);
+            return Results.BadRequest(new { error = ex.Message });
+        }
+
+        Logger.Warning(ex, "[{Route}] Rejected invalid node data.", route);
+        return Results.BadRequest(new { error = "Invalid node data." });
     }
 }
 

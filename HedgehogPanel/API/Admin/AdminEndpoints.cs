@@ -128,11 +128,8 @@ public static class AdminEndpoints
                 Logger.Warning(ex, "Constraint violation creating user {Username}", req.Username);
                 return Results.Conflict(new { error = "A user with the same username or email already exists." });
             }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Failed to create user {Username}", req.Username);
-                return Results.BadRequest(new { error = ex.Message });
-            }
+            // Anything else goes to the global exception handler, which logs it and answers
+            // with a generic message instead of the exception's own text.
         }).RequireAuthorization();
 
         group.MapDelete("/users/{username}", async (HttpContext ctx, string username, IAccountService accountService, IDataProvider dataProvider) =>
@@ -224,20 +221,14 @@ public static class AdminEndpoints
                 if (acc is null) return Results.BadRequest(new { error = "Owner username not found." });
                 ownerUserGuid = acc.Guid;
             }
-            try
+            // A failure goes to the global exception handler, which logs it and answers with a
+            // generic message instead of the exception's own text.
+            var server = await serverService.CreateServerAsync(req.Name.Trim(), "", 22);
+            if (ownerUserGuid.HasValue)
             {
-                var server = await serverService.CreateServerAsync(req.Name.Trim(), "", 22);
-                if (ownerUserGuid.HasValue)
-                {
-                    await serverService.AssignServerToUserAsync(server.Guid, ownerUserGuid.Value);
-                }
-                return Results.Ok(server);
+                await serverService.AssignServerToUserAsync(server.Guid, ownerUserGuid.Value);
             }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Failed to create server {Name}", req.Name);
-                return Results.BadRequest(new { error = ex.Message });
-            }
+            return Results.Ok(server);
         }).RequireAuthorization();
 
         group.MapDelete("/servers/{id}", async (string id, IServerService serverService, IDataProvider dataProvider) =>

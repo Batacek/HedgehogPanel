@@ -3,7 +3,6 @@ namespace HedgehogPanel.Infrastructure.Configuration;
 public class HedgehogConfig
 {
     public ServerConfig Server { get; set; } = new();
-    public AuthConfig Auth { get; set; } = new();
     public DaemonConfig Daemon { get; set; } = new();
     public SecurityConfig Security { get; set; } = new();
     public FeaturesConfig Features { get; set; } = new();
@@ -26,20 +25,6 @@ public class ServerConfig
 {
     public string ListenAddress { get; set; } = "0.0.0.0";
     public int Port { get; set; } = 5050;
-}
-
-public class AuthConfig
-{
-    public JwtConfig Jwt { get; set; } = new();
-}
-
-public class JwtConfig
-{
-    public string Issuer { get; set; } = "HedgehogPanel";
-    public string Audience { get; set; } = "HedgehogPanel.Client";
-    public int ExpiresInMinutes { get; set; } = 60;
-    public int RefreshTokenExpiresInDays { get; set; } = 30;
-    public string? Secret { get; set; }
 }
 
 public class DaemonConfig
@@ -65,7 +50,13 @@ public class DaemonConfig
 
 public class SecurityConfig
 {
-    public string AllowedHosts { get; set; } = "*";
+    /// <summary>
+    /// Host names the panel answers to, separated by semicolons, such as
+    /// <c>panel.example.com;localhost</c>. A request for any other host is refused. Only the
+    /// local machine by default, so a deployment has to name its own address; <c>*</c> turns
+    /// the check off.
+    /// </summary>
+    public string AllowedHosts { get; set; } = "localhost;127.0.0.1;[::1]";
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
 }
@@ -76,15 +67,18 @@ public class RateLimitConfig
     public int RequestsPerMinute { get; set; } = 120;
 }
 
+/// <summary>
+/// Cross-origin access to the API. The panel's own pages are served from the same origin
+/// and do not need it, so it is off unless a deployment names the origins it trusts.
+/// </summary>
 public class CorsConfig
 {
-    public bool Enabled { get; set; } = true;
-    public string[] AllowedOrigins { get; set; } = ["*"];
+    public bool Enabled { get; set; } = false;
+    public string[] AllowedOrigins { get; set; } = [];
 }
 
 public class FeaturesConfig
 {
-    public bool RegistrationEnabled { get; set; } = true;
     public bool EmailVerification { get; set; } = false;
     public bool ApiKeys { get; set; } = false;
     public bool AuditLogging { get; set; } = true;

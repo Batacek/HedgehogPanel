@@ -22,15 +22,13 @@ using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Exceptions;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
 using DotNetEnv;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -70,8 +68,19 @@ public static class HedgehogStartupExtensions
         
         builder.Host.UseSerilog();
 
-        if (config.Security.Cors.Enabled)
+        ConfigureAllowedHosts(builder, config, logger);
+
+        if (config.Security.Cors.Enabled && config.Security.Cors.AllowedOrigins.Length == 0)
         {
+            logger.Warning("CORS is enabled but no origins are allowed; cross-origin requests stay blocked.");
+        }
+        else if (config.Security.Cors.Enabled)
+        {
+            if (config.Security.Cors.AllowedOrigins.Contains("*"))
+            {
+                logger.Warning("CORS allows any origin. Name the origins that may call the API instead of '*'.");
+            }
+
             builder.Services.AddCors(options =>
             {
                 options.AddDefaultPolicy(policy =>
@@ -85,6 +94,12 @@ public static class HedgehogStartupExtensions
                     }
                 });
             });
+        }
+
+        if (config.Daemon.AllowInsecureConnections)
+        {
+            logger.Warning("Daemon.AllowInsecureConnections is on: certificates of daemons are not checked, " +
+                           "so anyone between the panel and a daemon can pose as the daemon.");
         }
 
         logger.Information("Configuring services...");
@@ -199,27 +214,9 @@ public static class HedgehogStartupExtensions
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
         logger.Information("Setting up authentication and authorization...");
-        var jwtSecret = config.Auth.Jwt.Secret;
-        var jwtKeyBytes = !string.IsNullOrWhiteSpace(jwtSecret) ? Encoding.UTF8.GetBytes(jwtSecret) : Array.Empty<byte>();
-        var jwtEnabled = jwtKeyBytes.Length >= 32;
-
-        if (jwtEnabled)
-        {
-            builder.Services.AddAuthentication(options =>
-            {
-                options.DefaultScheme = "AppAuth";
-                options.DefaultChallengeScheme = "AppAuth";
-            })
-            .AddPolicyScheme("AppAuth", "JWT or Cookie", options =>
-            {
-                options.ForwardDefaultSelector = context =>
-                {
-                    var authHeader = context.Request.Headers["Authorization"].ToString();
-                    if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                        return JwtBearerDefaults.AuthenticationScheme;
-                    return CookieAuthenticationDefaults.AuthenticationScheme;
-                };
-            })
+        // Sessions live only in an HttpOnly cookie. There are no bearer tokens, so there is no
+        // signing secret that could leak and let someone mint a session.
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
                 options.LoginPath = "/html/login.html";
@@ -228,37 +225,7 @@ public static class HedgehogStartupExtensions
                 options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
                 options.SlidingExpiration = true;
-            })
-            .AddJwtBearer(options =>
-            {
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = true,
-                    ValidIssuer = config.Auth.Jwt.Issuer,
-                    ValidateAudience = true,
-                    ValidAudience = config.Auth.Jwt.Audience,
-                    ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(jwtKeyBytes),
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.Zero
-                };
             });
-            logger.Information("Authentication configured with Cookie + JWT (policy scheme).");
-        }
-        else
-        {
-            builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-                .AddCookie(options =>
-                {
-                    options.LoginPath = "/html/login.html";
-                    options.Cookie.Name = "HedgehogAuth";
-                    options.Cookie.HttpOnly = true;
-                    options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
-                    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
-                    options.SlidingExpiration = true;
-                });
-            logger.Warning("JWT secret is not configured or too short; JWT authentication disabled, cookie-only.");
-        }
 
         builder.Services.AddAuthorization(options =>
         {
@@ -324,7 +291,7 @@ public static class HedgehogStartupExtensions
         });
 
         app.UseSerilogRequestLogging();
-        if (config.Security.Cors.Enabled)
+        if (config.Security.Cors.Enabled && config.Security.Cors.AllowedOrigins.Length > 0)
         {
             app.UseCors();
         }
@@ -548,6 +515,34 @@ public static class HedgehogStartupExtensions
         context.Response.ContentType = "text/html; charset=utf-8";
         await context.Response.SendFileAsync(pagePath);
         return true;
+    }
+
+    /// <summary>
+    /// Feeds <see cref="SecurityConfig.AllowedHosts"/> to ASP.NET Core's host filtering, which
+    /// refuses requests whose Host header names anything else. The framework adds the middleware
+    /// itself; without these options it would fall back to allowing every host.
+    /// </summary>
+    private static void ConfigureAllowedHosts(WebApplicationBuilder builder, HedgehogConfig config, ILoggerService logger)
+    {
+        var hosts = (config.Security.AllowedHosts ?? string.Empty)
+            .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (hosts.Length == 0)
+        {
+            hosts = new SecurityConfig().AllowedHosts.Split(';');
+            logger.Warning("Security.AllowedHosts is empty; only {Hosts} are allowed.", string.Join(";", hosts));
+        }
+
+        if (hosts.Contains("*"))
+        {
+            logger.Warning("Security.AllowedHosts allows any host. Name the host names the panel is reached by instead of '*'.");
+        }
+        else
+        {
+            logger.Information("Allowed hosts: {Hosts}", string.Join(";", hosts));
+        }
+
+        builder.Services.Configure<HostFilteringOptions>(options => options.AllowedHosts = hosts);
     }
 
     private static void InitializeSerilog(HedgehogConfig config)

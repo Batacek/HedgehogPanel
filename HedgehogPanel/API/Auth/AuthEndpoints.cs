@@ -1,17 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Security.Claims;
-using System.Text;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Logging;
-using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.IdentityModel.Tokens;
-using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -29,7 +25,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IDataProvider dataProvider, HedgehogConfig config) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IDataProvider dataProvider) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -120,18 +116,9 @@ public static class AuthEndpoints
                     new { authMethod = "password" }
                 ));
 
-                // Additionally, generate JWT for API clients if configured
-                string? token = null;
-                try
-                {
-                    token = GenerateJwtToken(claims, config);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warning(ex, "JWT token generation skipped (misconfigured secret or other issue).");
-                }
-
-                return Results.Ok(new { success = true, token, lockoutTimeRemaining = (string?)null });
+                // The session lives only in the HttpOnly cookie, so nothing in the response body
+                // can be read and carried off by a script on the page.
+                return Results.Ok(new { success = true, lockoutTimeRemaining = (string?)null });
             }
             catch (UnauthorizedAccessException)
             {
@@ -205,74 +192,6 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         return endpoints;
-    }
-
-    private static string GenerateJwtToken(List<Claim> claims, HedgehogConfig config)
-    {
-        var secret = config.Auth.Jwt.Secret;
-        if (string.IsNullOrWhiteSpace(secret))
-        {
-            Logger.Error("JWT secret is not configured in appsettings.json or environment variables.");
-            throw new InvalidOperationException("JWT secret not configured");
-        }
-        var keyBytes = Encoding.UTF8.GetBytes(secret);
-        if (keyBytes.Length < 32)
-        {
-            Logger.Error("JWT secret must be at least 32 bytes (256 bits). Current length: {Length} bytes.", keyBytes.Length);
-            throw new InvalidOperationException("JWT secret too short (min 32 bytes)");
-        }
-
-        var key = new SymmetricSecurityKey(keyBytes);
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var token = new JwtSecurityToken(
-            issuer: config.Auth.Jwt.Issuer,
-            audience: config.Auth.Jwt.Audience,
-            claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(config.Auth.Jwt.ExpiresInMinutes),
-            signingCredentials: credentials
-        );
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
-    }
-
-    public static bool VerifyToken(string token, HedgehogConfig config)
-    {
-        try
-        {
-            var secret = config.Auth.Jwt.Secret;
-            if (string.IsNullOrWhiteSpace(secret))
-            {
-                Logger.Warning("JWT secret is not configured; token verification will fail.");
-                return false;
-            }
-            var keyBytes = Encoding.UTF8.GetBytes(secret);
-            if (keyBytes.Length < 32)
-            {
-                Logger.Warning("JWT secret is too short ({Length} bytes); token verification will fail.", keyBytes.Length);
-                return false;
-            }
-            var key = new SymmetricSecurityKey(keyBytes);
-            var handler = new JwtSecurityTokenHandler();
-            
-            handler.ValidateToken(token, new TokenValidationParameters
-            {
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = key,
-                ValidateIssuer = true,
-                ValidIssuer = config.Auth.Jwt.Issuer,
-                ValidateAudience = true,
-                ValidAudience = config.Auth.Jwt.Audience,
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.Zero
-            }, out SecurityToken validatedToken);
-
-            return validatedToken is JwtSecurityToken;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     private static string FormatTime(TimeSpan span)

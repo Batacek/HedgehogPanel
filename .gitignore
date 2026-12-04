@@ -3,6 +3,15 @@ obj/
 /packages/
 riderModule.iml
 /_ReSharper.Caches/
+.idea/
+*.DotSettings.user
 
 # Machine-local panel identity; must never be shared between installs
 **/panel-identity
+
+# Local secrets (database password, signing keys); only .env.example belongs in git
+.env
+*.env
+
+# Log files written by the panel
+logs/

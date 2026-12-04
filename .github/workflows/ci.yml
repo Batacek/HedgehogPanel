@@ -27,9 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # global.json names 8.0.0 with rollForward, which no SDK carries as its exact version,
+      # so the action is given the 8.0 line instead; global.json then picks this SDK.
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          dotnet-version: 8.0.x
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -48,7 +50,6 @@ jobs:
           DB_NAME=hedgehog
           DB_USER=postgres
           DB_PASSWORD=postgres
-          JWT_SECRET=ci-only-jwt-secret-0123456789abcdef0123456789abcdef
           ENV
 
       - name: Restore
