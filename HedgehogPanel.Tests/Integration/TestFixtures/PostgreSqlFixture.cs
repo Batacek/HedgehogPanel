@@ -47,7 +47,7 @@ public class PostgreSqlFixture : IAsyncLifetime
         await using var testConnection = new NpgsqlConnection(ConnectionString);
         await testConnection.OpenAsync();
 
-        // pgcrypto is needed by the seed data and by AccountRepository at runtime. A database
+        // pgcrypto is needed by the seed data (crypt() and gen_random_uuid()). A database
         // created above never has it, so it is ensured on every run rather than left to create.sql.
         try
         {
