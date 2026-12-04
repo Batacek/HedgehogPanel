@@ -40,6 +40,21 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
 ---
+## Passwords
+
+The panel hashes passwords itself with bcrypt; the database only ever sees the hash. Hashes made with older settings, including those written by PostgreSQL's `crypt()` in earlier versions and by the seed data in `create.sql`, keep working and are replaced when their owner next signs in.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__Passwords__WorkFactor` | `12` | bcrypt work factor; each step doubles the time a hash takes. Below 10 is refused outside Development |
+| `Security__Passwords__UsePepper` | `false` | Also mixes a secret kept outside the database into every hash, so a copy of the database alone is not enough to guess passwords |
+| `Security__Passwords__Pepper` | empty | The pepper itself, at least 32 bytes. When empty, it is read from the pepper file |
+| `Security__Passwords__PepperFile` | `data/password-pepper` | Where the pepper is kept; created on the first start with the pepper turned on |
+
+> [!WARNING]
+> With the pepper on, **back up the pepper file together with the database.** Without it nobody can sign in, and a new pepper cannot bring the old passwords back. The panel refuses to start rather than lock accounts out: when the pepper is turned off while passwords still depend on it, or when the pepper file is missing while such passwords exist.
+
+---
 ## Connecting a daemon to the panel
 
 A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
