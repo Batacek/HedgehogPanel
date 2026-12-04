@@ -22,12 +22,24 @@ public interface IAccountRepository
     Task<Account?> GetByUsernameAsync(string username);
 
     /// <summary>
-    /// Asynchronously authenticates an account using the provided username and password.
+    /// Reads the stored password hash of an account. Passwords are checked by the caller,
+    /// not by the database.
     /// </summary>
-    /// <param name="username">The username of the account to authenticate.</param>
-    /// <param name="password">The password associated with the specified username.</param>
-    /// <returns>A task representing the asynchronous operation. The task result contains the authenticated account if the credentials are valid, or null if authentication fails.</returns>
-    Task<Account?> AuthenticateAsync(string username, string password);
+    /// <param name="username">The username of the account.</param>
+    /// <returns>The account's GUID and password hash, or null if no account has this username.</returns>
+    Task<(Guid Id, string PasswordHash)?> GetPasswordHashAsync(string username);
+
+    /// <summary>
+    /// Replaces the stored password hash of an account and nothing else, for example when an
+    /// old hash is upgraded at sign-in.
+    /// </summary>
+    /// <param name="id">The GUID of the account.</param>
+    /// <param name="passwordHash">The new hash, stored as given.</param>
+    /// <returns>True if the account exists and was updated.</returns>
+    Task<bool> UpdatePasswordHashAsync(Guid id, string passwordHash);
+
+    /// <summary>Counts accounts whose password hash starts with <paramref name="prefix"/>.</summary>
+    Task<int> CountPasswordHashesStartingWithAsync(string prefix);
 
     /// <summary>
     /// Asynchronously retrieves a paginated list of accounts.
@@ -41,7 +53,7 @@ public interface IAccountRepository
     /// Asynchronously creates a new account with the specified details and stores it in the repository.
     /// </summary>
     /// <param name="account">The account entity containing details of the new account to be created.</param>
-    /// <param name="passwordHash">The pre-hashed password associated with the account.</param>
+    /// <param name="passwordHash">The password hash, stored as given (see <see cref="HedgehogPanel.Application.Services.IPasswordHasher"/>).</param>
     /// <returns>A task representing the asynchronous operation. The result of the task is true if the account was successfully created; otherwise, false.</returns>
     Task<bool> CreateAsync(Account account, string passwordHash);
 
@@ -49,7 +61,7 @@ public interface IAccountRepository
     /// Asynchronously updates an account with the provided details and optionally updates the password.
     /// </summary>
     /// <param name="account">The account object containing the updated details to persist.</param>
-    /// <param name="newPasswordHash">An optional new password hash to update for the account. If null, the password remains unchanged.</param>
+    /// <param name="newPasswordHash">An optional new password hash, stored as given. If null, the password remains unchanged.</param>
     /// <returns>A task representing the asynchronous operation. The task result is a boolean indicating whether the update was successful.</returns>
     Task<bool> UpdateAsync(Account account, string? newPasswordHash = null);
 
