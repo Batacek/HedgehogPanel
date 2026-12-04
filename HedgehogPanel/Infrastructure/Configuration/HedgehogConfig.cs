@@ -59,6 +59,30 @@ public class SecurityConfig
     public string AllowedHosts { get; set; } = "localhost;127.0.0.1;[::1]";
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
+    public PasswordConfig Passwords { get; set; } = new();
+}
+
+public class PasswordConfig
+{
+    /// <summary>
+    /// bcrypt work factor: each step doubles the time one hash takes. Passwords hashed with
+    /// a lower factor are rehashed when their owner next signs in. Values below 10 are
+    /// accepted only in Development, where they keep tests fast.
+    /// </summary>
+    public int WorkFactor { get; set; } = 12;
+
+    /// <summary>
+    /// Mixes a secret that is kept outside the database into every password hash, so a copy
+    /// of the database alone is not enough to guess passwords. Losing the pepper locks every
+    /// account out, so it has to be backed up together with the panel.
+    /// </summary>
+    public bool UsePepper { get; set; } = false;
+
+    /// <summary>The pepper, at least 32 bytes. When empty, it is read from <see cref="PepperFile"/>.</summary>
+    public string? Pepper { get; set; }
+
+    /// <summary>Where the pepper is kept when <see cref="Pepper"/> is empty; created on first start.</summary>
+    public string PepperFile { get; set; } = "data/password-pepper";
 }
 
 public class RateLimitConfig
