@@ -25,7 +25,7 @@ public class AccountRepositoryTests
     }
 
     [Fact]
-    public async Task CreateAsync_WithValidAccount_InsertsAccountWithBcryptHash()
+    public async Task CreateAsync_WithValidAccount_InsertsAccount()
     {
         // Arrange
         await _fixture.CleanDatabaseAsync();
@@ -58,49 +58,78 @@ public class AccountRepositoryTests
     }
 
     [Fact]
-    public async Task AuthenticateAsync_WithCorrectPassword_ReturnsAccount()
+    public async Task GetPasswordHashAsync_ReturnsTheHashAsStored()
     {
         // Arrange
         await _fixture.CleanDatabaseAsync();
-        var account = TestDataBuilder.CreateTestAccount("authuser", "auth@hedgehog.batacek.eu");
-        var password = "correctPassword123";
-        await _repository.CreateAsync(account, password);
+        var account = TestDataBuilder.CreateTestAccount("hashuser", "hash@hedgehog.batacek.eu");
+        await _repository.CreateAsync(account, "hh1$stored-as-given");
 
         // Act
-        var result = await _repository.AuthenticateAsync("authuser", password);
+        var result = await _repository.GetPasswordHashAsync("hashuser");
 
-        // Assert
+        // Assert: the database stores the hash it is given and hashes nothing itself.
         Assert.NotNull(result);
-        Assert.Equal(account.Guid, result.Guid);
-        Assert.Equal("authuser", result.Username);
+        Assert.Equal(account.Guid, result.Value.Id);
+        Assert.Equal("hh1$stored-as-given", result.Value.PasswordHash);
     }
 
     [Fact]
-    public async Task AuthenticateAsync_WithIncorrectPassword_ReturnsNull()
+    public async Task GetPasswordHashAsync_WithNonExistentUser_ReturnsNull()
     {
         // Arrange
         await _fixture.CleanDatabaseAsync();
-        var account = TestDataBuilder.CreateTestAccount("authuser2", "auth2@hedgehog.batacek.eu");
-        await _repository.CreateAsync(account, "correctPassword");
 
         // Act
-        var result = await _repository.AuthenticateAsync("authuser2", "wrongPassword");
+        var result = await _repository.GetPasswordHashAsync("nonexistent");
 
         // Assert
         Assert.Null(result);
     }
 
     [Fact]
-    public async Task AuthenticateAsync_WithNonExistentUser_ReturnsNull()
+    public async Task UpdatePasswordHashAsync_ReplacesOnlyTheHash()
+    {
+        // Arrange
+        await _fixture.CleanDatabaseAsync();
+        var account = TestDataBuilder.CreateTestAccount("rehashuser", "rehash@hedgehog.batacek.eu");
+        await _repository.CreateAsync(account, "$2a$06$old");
+
+        // Act
+        var updated = await _repository.UpdatePasswordHashAsync(account.Guid, "hh1$new");
+
+        // Assert
+        Assert.True(updated);
+        Assert.Equal("hh1$new", (await _repository.GetPasswordHashAsync("rehashuser"))!.Value.PasswordHash);
+        var retrieved = await _repository.GetByUsernameAsync("rehashuser");
+        Assert.NotNull(retrieved);
+        Assert.Equal("rehash@hedgehog.batacek.eu", retrieved.Email);
+    }
+
+    [Fact]
+    public async Task UpdatePasswordHashAsync_WithNonExistentAccount_ReturnsFalse()
     {
         // Arrange
         await _fixture.CleanDatabaseAsync();
 
-        // Act
-        var result = await _repository.AuthenticateAsync("nonexistent", "anyPassword");
+        // Act & Assert
+        Assert.False(await _repository.UpdatePasswordHashAsync(Guid.NewGuid(), "hh1$new"));
+    }
 
-        // Assert
-        Assert.Null(result);
+    [Fact]
+    public async Task CountPasswordHashesStartingWithAsync_CountsOnlyThatPrefix()
+    {
+        // Arrange
+        await _fixture.CleanDatabaseAsync();
+        await _repository.CreateAsync(TestDataBuilder.CreateTestAccount("count1", "count1@hedgehog.batacek.eu"), "hh1p$a");
+        await _repository.CreateAsync(TestDataBuilder.CreateTestAccount("count2", "count2@hedgehog.batacek.eu"), "hh1p$b");
+        await _repository.CreateAsync(TestDataBuilder.CreateTestAccount("count3", "count3@hedgehog.batacek.eu"), "hh1$c");
+        await _repository.CreateAsync(TestDataBuilder.CreateTestAccount("count4", "count4@hedgehog.batacek.eu"), "hh1_p$d");
+
+        // Act & Assert: '_' in a prefix is a plain character, not a LIKE wildcard.
+        Assert.Equal(2, await _repository.CountPasswordHashesStartingWithAsync("hh1p$"));
+        Assert.Equal(1, await _repository.CountPasswordHashesStartingWithAsync("hh1_"));
+        Assert.Equal(0, await _repository.CountPasswordHashesStartingWithAsync("none$"));
     }
 
     [Fact]
@@ -206,24 +235,18 @@ public class AccountRepositoryTests
         // Arrange
         await _fixture.CleanDatabaseAsync();
         var account = TestDataBuilder.CreateTestAccount("passuser", "pass@hedgehog.batacek.eu");
-        var oldPassword = "oldPassword123";
-        var newPassword = "newPassword456";
-        await _repository.CreateAsync(account, oldPassword);
+        await _repository.CreateAsync(account, "hh1$old-hash");
 
         var retrieved = await _repository.GetByUsernameAsync("passuser");
         Assert.NotNull(retrieved);
 
         // Act
-        await _repository.UpdateAsync(retrieved, newPassword);
+        await _repository.UpdateAsync(retrieved, "hh1$new-hash");
 
-        // Assert - old password should not work
-        var authOld = await _repository.AuthenticateAsync("passuser", oldPassword);
-        Assert.Null(authOld);
-
-        // Assert - new password should work
-        var authNew = await _repository.AuthenticateAsync("passuser", newPassword);
-        Assert.NotNull(authNew);
-        Assert.Equal(account.Guid, authNew.Guid);
+        // Assert
+        var stored = await _repository.GetPasswordHashAsync("passuser");
+        Assert.NotNull(stored);
+        Assert.Equal("hh1$new-hash", stored.Value.PasswordHash);
     }
 
     [Fact]
