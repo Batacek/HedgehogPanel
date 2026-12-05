@@ -35,6 +35,9 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAs
 
         // The lowest bcrypt work factor, accepted in Development only, keeps the many logins fast.
         Environment.SetEnvironmentVariable("Security__Passwords__WorkFactor", TestPasswords.WorkFactor.ToString());
+
+        // The same key as repositories the tests build themselves, so both read each other's daemon tokens.
+        Environment.SetEnvironmentVariable("Security__SecretKey", TestSecrets.Key);
     }
 
     /// <summary>
