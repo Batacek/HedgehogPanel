@@ -104,6 +104,16 @@ public class SecurityConfig
     public string TrustedProxies { get; set; } = "";
 
     public HttpsConfig Https { get; set; } = new();
+
+    /// <summary>
+    /// The key that encrypts secrets the panel keeps in the database, such as daemon tokens:
+    /// 32 bytes, Base64. When empty, it is read from <see cref="SecretKeyFile"/>.
+    /// </summary>
+    public string? SecretKey { get; set; }
+
+    /// <summary>Where the secret key is kept when <see cref="SecretKey"/> is empty; created on first start.</summary>
+    public string SecretKeyFile { get; set; } = "data/secret-key";
+
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
     public PasswordConfig Passwords { get; set; } = new();
