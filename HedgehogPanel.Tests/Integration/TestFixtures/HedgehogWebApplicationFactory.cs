@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Xunit;
 
 namespace HedgehogPanel.Tests.Integration.TestFixtures;
 
@@ -17,7 +18,7 @@ namespace HedgehogPanel.Tests.Integration.TestFixtures;
 /// <c>ConfigLoader</c> reads them directly during startup and the cookie security
 /// policy depends on the environment being Development (so cookies work over HTTP).
 /// </summary>
-public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>
+public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     static HedgehogWebApplicationFactory()
     {
@@ -35,6 +36,21 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>
         // The lowest bcrypt work factor, accepted in Development only, keeps the many logins fast.
         Environment.SetEnvironmentVariable("Security__Passwords__WorkFactor", TestPasswords.WorkFactor.ToString());
     }
+
+    /// <summary>
+    /// Starts the application before the class's first test. The test host runs in
+    /// Development, so it is a demo panel and creates the demo accounts and sample servers as
+    /// it starts; starting it here means each test's own database cleanup removes them again,
+    /// instead of the first test of a class finding them.
+    /// </summary>
+    public Task InitializeAsync()
+    {
+        _ = Services;
+        return Task.CompletedTask;
+    }
+
+    // WebApplicationFactory disposes itself; xUnit calls Dispose on class fixtures.
+    Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
 
     /// <summary>When true, antiforgery validation is replaced with a no-op so POST/PUT/DELETE
     /// endpoints can be exercised directly without juggling CSRF tokens.</summary>
