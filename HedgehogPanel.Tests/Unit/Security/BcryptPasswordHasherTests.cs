@@ -120,6 +120,15 @@ public class BcryptPasswordHasherTests
     }
 
     [Fact]
+    public void Verify_LockedAccount_Fails()
+    {
+        var hasher = TestPasswords.NewHasher();
+
+        Assert.Equal(PasswordCheck.Failed, hasher.Verify("admin123", DefaultAccounts.LockedForDefaultPassword));
+        Assert.Equal(PasswordCheck.Failed, hasher.Verify(DefaultAccounts.LockedForDefaultPassword, DefaultAccounts.LockedForDefaultPassword));
+    }
+
+    [Fact]
     public void VerifyAgainstDummy_DoesNotThrow()
     {
         TestPasswords.NewHasher().VerifyAgainstDummy("anything");
