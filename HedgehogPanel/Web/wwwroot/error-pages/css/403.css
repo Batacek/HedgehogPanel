@@ -1,0 +1,23 @@
+    :root { --err-accent: oklch(0.62 0.13 12); }
+
+    /* 403 — a no-entry sign: "access denied" */
+    .glyph-403 { animation: pulse403 2.8s ease-in-out infinite; }
+    .glyph-403 .ring {
+      position: absolute; inset: 16px;
+      border: 9px solid var(--err-accent);
+      border-radius: 50%;
+      background: color-mix(in oklab, var(--err-accent) 8%, transparent);
+    }
+    .glyph-403 .bar {
+      position: absolute;
+      top: 56px; left: 16px; right: 16px;
+      height: 9px;
+      background: var(--err-accent);
+      border-radius: 5px;
+      transform: rotate(-45deg);
+    }
+    @keyframes pulse403 {
+      0%,100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(0.94); opacity: 0.6; }
+    }
+  
