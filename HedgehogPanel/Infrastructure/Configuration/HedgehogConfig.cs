@@ -259,7 +259,11 @@ public class DatabaseConfig
 public class CacheConfig
 {
     public bool Enabled { get; set; } = true;
-    public int EntityLimit { get; set; } = 0; // 0 = unlimited
+    /// <summary>
+    /// Most entries the memory store keeps per kind (entities, relations) before evicting the
+    /// oldest. 0 means no limit.
+    /// </summary>
+    public int EntityLimit { get; set; } = 10000;
     public int TtlMinutes { get; set; } = 0; // 0 = unlimited
     public WarmupConfig Warmup { get; set; } = new();
     public ConflictStrategy ConflictStrategy { get; set; } = ConflictStrategy.RefreshFromDb;
