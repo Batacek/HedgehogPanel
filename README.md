@@ -25,6 +25,35 @@ Hedgehog Panel consists of two main components:
 | Database  | PostgreSQL           |
 
 ---
+## Production and demo mode
+
+The panel runs in one of two modes, set with `Panel__Mode`:
+
+| Mode | What it means |
+| --- | --- |
+| `Production` | The default. Accounts that still use a public default password (`admin`/`admin123`, `default_user`/`user123`) are locked at startup; they and their data stay, but nobody can sign in with them. A panel without an administrator who can sign in opens the first-run setup. |
+| `Demo` | The default when the panel runs in Development. The panel creates `admin`/`admin123` and `default_user`/`user123` and, on a new database, three sample servers. The sign-in page shows the credentials and the app shows a demo banner. Never make a demo panel reachable by people you do not trust. |
+
+### First-run setup
+
+A production panel without an administrator sends every visitor to `/html/setup.html`, where the first administrator is created.
+
+- **For the first 10 minutes after startup** the setup can be started without a code. The console counts down, and the setup page shows how long is left.
+- **After that, or always with `Setup__RequireCode=true`,** it needs the setup code. The code is printed to the console and written to `data/setup-code`, readable only by the panel's account. Five wrong codes replace it with a new one.
+- **Whoever starts the setup reserves it.** Another browser cannot start it until the setup is finished or the reservation has been idle for 10 minutes.
+- **A restart begins a new setup** with a new code and a new 10-minute window. The console log says who started and who completed the setup.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Panel__Mode` | empty | `Production` or `Demo`. Empty means Demo in Development and Production otherwise |
+| `Setup__RequireCode` | `false` | Ask for the setup code from the start, for a panel reachable from the internet before you get to it |
+| `Setup__OpenMinutes` | `10` | How long after startup the setup can be started without a code |
+| `Setup__ReservationMinutes` | `10` | How long a started setup stays reserved without activity |
+| `Setup__CodeFile` | `data/setup-code` | Where the setup code is written |
+
+`create.sql` no longer seeds accounts or servers, only the `admin` and `default` groups.
+
+---
 ## Host names and cross-origin access
 
 The panel answers only to the host names it is told about. Out of the box that is the local machine (`localhost`, `127.0.0.1`, `[::1]`), so a panel reached by any other name, for example through a reverse proxy or over Tailscale, refuses every request with `400 Bad Request` until its name is added.
