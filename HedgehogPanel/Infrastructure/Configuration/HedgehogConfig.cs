@@ -1,3 +1,5 @@
+using System;
+
 namespace HedgehogPanel.Infrastructure.Configuration;
 
 public class HedgehogConfig
@@ -91,6 +93,17 @@ public class SecurityConfig
     /// the check off.
     /// </summary>
     public string AllowedHosts { get; set; } = "localhost;127.0.0.1;[::1]";
+
+    /// <summary>
+    /// Reverse proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> headers are
+    /// believed, as addresses or CIDR networks separated by semicolons, such as
+    /// <c>172.18.0.1;10.0.0.0/8</c>. The panel then sees the client's address (for the rate
+    /// limits, lockout and audit log) and whether the client used HTTPS. Empty: only a proxy on
+    /// the same machine (loopback) is believed; the headers from anyone else are ignored.
+    /// </summary>
+    public string TrustedProxies { get; set; } = "";
+
+    public HttpsConfig Https { get; set; } = new();
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
     public PasswordConfig Passwords { get; set; } = new();
@@ -117,6 +130,25 @@ public class PasswordConfig
 
     /// <summary>Where the pepper is kept when <see cref="Pepper"/> is empty; created on first start.</summary>
     public string PepperFile { get; set; } = "data/password-pepper";
+}
+
+/// <summary>How the panel insists on HTTPS. Neither applies in Development.</summary>
+public class HttpsConfig
+{
+    /// <summary>
+    /// Sends <c>Strict-Transport-Security</c> on HTTPS responses, so browsers use only HTTPS for
+    /// the panel's host from then on. Behind a proxy that terminates TLS, the proxy has to be in
+    /// <see cref="SecurityConfig.TrustedProxies"/> so the panel knows the request was HTTPS.
+    /// </summary>
+    public bool Hsts { get; set; } = true;
+
+    public int HstsMaxAgeDays { get; set; } = 365;
+
+    /// <summary>
+    /// Redirects plain HTTP requests to HTTPS. Off by default: a proxy usually does this
+    /// itself, and without a trusted proxy every request would look like HTTP and loop.
+    /// </summary>
+    public bool RedirectToHttps { get; set; } = false;
 }
 
 public class RateLimitConfig
@@ -166,7 +198,52 @@ public class DatabaseConfig
     public string? Password { get; set; }
     public string? Name { get; set; }
 
-    public string ConnectionString => $"Host={Host};Port={Port};Username={Username};Password={Password};Database={Name}";
+    /// <summary>
+    /// TLS to the database, as Npgsql's SSL mode: Disable, Allow, Prefer (the default), Require,
+    /// VerifyCA or VerifyFull. Prefer falls back to plain text when the server offers no TLS, so
+    /// a database on another machine should use Require or better.
+    /// </summary>
+    public string? SslMode { get; set; }
+
+    /// <summary>CA certificate (PEM) to check the database's certificate with VerifyCA or VerifyFull.</summary>
+    public string? RootCertificate { get; set; }
+
+    /// <summary>
+    /// Built with Npgsql's builder, so a password containing <c>;</c>, <c>=</c> or quotes cannot
+    /// break the string or add settings to it.
+    /// </summary>
+    public string ConnectionString
+    {
+        get
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder
+            {
+                Host = Host,
+                Port = Port,
+                Username = Username,
+                Password = Password,
+                Database = Name
+            };
+
+            if (!string.IsNullOrWhiteSpace(SslMode))
+            {
+                if (!Enum.TryParse<Npgsql.SslMode>(SslMode.Trim(), ignoreCase: true, out var mode))
+                {
+                    throw new InvalidOperationException(
+                        $"Database.SslMode is '{SslMode}'; use Disable, Allow, Prefer, Require, VerifyCA or VerifyFull.");
+                }
+
+                builder.SslMode = mode;
+            }
+
+            if (!string.IsNullOrWhiteSpace(RootCertificate))
+            {
+                builder.RootCertificate = RootCertificate;
+            }
+
+            return builder.ConnectionString;
+        }
+    }
 }
 
 public class CacheConfig
