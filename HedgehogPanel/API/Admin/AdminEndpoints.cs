@@ -294,7 +294,8 @@ public static class AdminEndpoints
                     string.IsNullOrWhiteSpace(req.Description) ? null : req.Description!.Trim());
                 return Results.Ok(new { id = created.Guid, name = created.Name, description = created.Description });
             }
-            catch (DuplicateEntityException)
+            // The service checks first; the database constraint catches two requests at once.
+            catch (Exception ex) when (ex is DuplicateEntityException or DatabaseConstraintException)
             {
                 return Results.Conflict(new { error = "A group with the same name already exists." });
             }

@@ -59,9 +59,10 @@ public class DataProvider : IDataProvider
 
     public async Task<IReadOnlyList<Server>> GetServersByUserIdAsync(Guid userId)
     {
+        // Only the servers this user owns: the result is cached under the user's own key.
         if (!_config.Cache.Enabled)
         {
-            return await _serverService.ListServersAsync(100, 0);
+            return await _serverService.ListServersByOwnerAsync(userId);
         }
 
         var relationKey = $"UserServers:{userId}";
@@ -85,7 +86,7 @@ public class DataProvider : IDataProvider
             if (allFound) return servers;
         }
 
-        var dbServers = await _serverService.ListServersAsync(100, 0);
+        var dbServers = await _serverService.ListServersByOwnerAsync(userId);
         foreach (var s in dbServers)
         {
             _store.Set(s.Guid, s);

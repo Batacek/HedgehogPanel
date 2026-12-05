@@ -199,6 +199,21 @@ public class AccountLockoutServiceTests
         new(new MemoryCache(new MemoryCacheOptions()), new LockoutSettings());
 
     [Fact]
+    public async Task CheckingUnknownUsernames_StoresNothing()
+    {
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = new AccountLockoutService(cache, new LockoutSettings());
+
+        for (var i = 0; i < 50; i++)
+        {
+            Assert.False(await service.IsAccountLockedAsync($"probe{i}", "203.0.113.5"));
+            Assert.Null(await service.GetLockoutTimeRemainingAsync($"probe{i}", "203.0.113.5"));
+        }
+
+        Assert.Equal(0, cache.Count);
+    }
+
+    [Fact]
     public async Task PerIp_FourFailures_DoesNotLockThatClient()
     {
         var service = RealService();

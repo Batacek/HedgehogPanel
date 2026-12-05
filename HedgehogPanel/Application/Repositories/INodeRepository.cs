@@ -51,4 +51,13 @@ public interface INodeRepository
     /// Deletes a node by its globally unique identifier (GUID).
     /// </summary>
     Task<bool> DeleteAsync(Guid guid);
+
+    /// <summary>Counts nodes whose daemon token is stored encrypted.</summary>
+    Task<int> CountProtectedTokensAsync();
+
+    /// <summary>
+    /// Encrypts daemon tokens still stored in plain text from before tokens were encrypted.
+    /// Returns how many were encrypted.
+    /// </summary>
+    Task<int> ProtectPlainTokensAsync();
 }

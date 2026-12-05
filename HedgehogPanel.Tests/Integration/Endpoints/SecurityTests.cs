@@ -36,6 +36,9 @@ public class SecurityTests : IClassFixture<HedgehogWebApplicationFactory>
         Assert.True(response.Headers.Contains("Content-Security-Policy"));
         var csp = string.Join(" ", response.Headers.GetValues("Content-Security-Policy"));
         Assert.Contains("default-src 'self'", csp);
+        Assert.Contains("style-src 'self';", csp);
+        Assert.DoesNotContain("'unsafe-inline'", csp);
+        Assert.DoesNotContain("data:", csp);
     }
 
     [Fact]
@@ -131,7 +134,7 @@ public class SecurityTests : IClassFixture<HedgehogWebApplicationFactory>
     }
 
     [Fact]
-    public async Task CreateNode_WithMissingFields_ReturnsAGenericError()
+    public async Task CreateNode_WithMissingFields_SaysWhatIsMissing()
     {
         await _db.CleanDatabaseAsync();
         var client = await AdminClientAsync("err_missing");
@@ -141,9 +144,8 @@ public class SecurityTests : IClassFixture<HedgehogWebApplicationFactory>
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var error = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
-        // The text of the ArgumentNullException ("Value cannot be null. (Parameter 'name')")
-        // must not reach the client.
-        Assert.Equal("Invalid node data.", error);
+        // A message written for people, not the text of an exception ("Value cannot be null. (Parameter 'name')").
+        Assert.Equal("Node name is required.", error);
     }
 
     private async Task<HttpClient> AdminClientAsync(string prefix)

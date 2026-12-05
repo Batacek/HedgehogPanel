@@ -60,7 +60,7 @@ CREATE TABLE users (
 -- Groups
 CREATE TABLE groups (
                         uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                        name VARCHAR NOT NULL,
+                        name VARCHAR NOT NULL UNIQUE, -- looked up by name; "admin" grants the Admin role
                         description TEXT,
                         created_at TIMESTAMP DEFAULT now()
 );

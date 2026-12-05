@@ -5,27 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>502 · Bad Gateway · Hedgehog Panel</title>
   <link rel="stylesheet" href="/html/error-pages/css/error.css" />
-  <style>
-    :root { --err-accent: oklch(0.64 0.13 305); }
-
-    /* 502 — two chain links pulled apart: "the connection upstream is broken" */
-    .glyph-502 .link {
-      position: absolute; top: 48px;
-      width: 42px; height: 26px;
-      border: 6px solid var(--err-accent);
-      border-radius: 14px;
-      background: color-mix(in oklab, var(--err-accent) 10%, transparent);
-    }
-    .glyph-502 .l { left: 22px; animation: snapL 2.6s ease-in-out infinite; }
-    .glyph-502 .r { left: 56px; animation: snapR 2.6s ease-in-out infinite; }
-    .glyph-502 .gap {
-      position: absolute; left: 58px; top: 40px;
-      width: 4px; height: 42px;
-      border-left: 3px dashed color-mix(in oklab, var(--err-accent) 60%, transparent);
-    }
-    @keyframes snapL { 0%,100% { transform: translateX(8px); } 50% { transform: translateX(0); } }
-    @keyframes snapR { 0%,100% { transform: translateX(-8px); } 50% { transform: translateX(0); } }
-  </style>
+  <link rel="stylesheet" href="/html/error-pages/css/502.css" />
 </head>
 <body>
   <main class="err-wrap">

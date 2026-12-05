@@ -130,7 +130,11 @@ public static class HedgehogStartupExtensions
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
+        // Daemon tokens are encrypted in the database with a key kept outside it.
+        builder.Services.AddSingleton<SecretKey>();
+        builder.Services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
+        builder.Services.AddHostedService<DaemonTokenEncryption>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
 
         // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
@@ -296,8 +300,10 @@ public static class HedgehogStartupExtensions
             context.Response.Headers.Append("Content-Security-Policy", 
                 "default-src 'self'; " +
                 $"script-src 'self' 'nonce-{nonce}'; " +
-                "style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data:; " +
+                // No inline styles or data: images: every stylesheet and image is a file of the panel's
+                // own. Styles that scripts set through the DOM (such as React's style props) still work.
+                "style-src 'self'; " +
+                "img-src 'self'; " +
                 "font-src 'self'; " +
                 "connect-src 'self'; " +
                 "frame-ancestors 'none'; " +
@@ -641,7 +647,9 @@ public static class HedgehogStartupExtensions
                 .MinimumLevel.Is(Enum.TryParse<Serilog.Events.LogEventLevel>(config.Logging.Level, true, out var level) ? level : Serilog.Events.LogEventLevel.Information)
                 .Enrich.FromLogContext()
                 .Enrich.WithMachineName()
-                .Enrich.WithThreadId();
+                .Enrich.WithThreadId()
+                // Last, so it also covers properties the other enrichers added.
+                .Enrich.With<ControlCharacterEnricher>();
 
             if (config.Logging.LogToConsole)
             {

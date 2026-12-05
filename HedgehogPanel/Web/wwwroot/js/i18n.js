@@ -291,7 +291,7 @@ const TRANSLATIONS = {
     /* admin */
     "admin.users.accounts": "Účty v panelu",
     "admin.users.create": "Vytvořit uživatele",
-    "admin.users.create.h": "Heslo bude hashováno přes bcrypt (pgcrypto).",
+    "admin.users.create.h": "Heslo panel uloží jen jako bcrypt hash.",
     "admin.users.created": "Uživatel by byl vytvořen (demo).",
     "admin.groups.new": "Nová skupina",
     "admin.groups.no_members": "Bez členů",
@@ -631,7 +631,7 @@ const TRANSLATIONS = {
     "page.servers.vm_on": "VM on {{name}}",
     "admin.users.accounts": "Accounts in panel",
     "admin.users.create": "Create user",
-    "admin.users.create.h": "Password will be hashed via bcrypt (pgcrypto).",
+    "admin.users.create.h": "The panel stores only a bcrypt hash of the password.",
     "admin.users.created": "User would be created (demo).",
     "admin.groups.new": "New group",
     "admin.groups.no_members": "No members",

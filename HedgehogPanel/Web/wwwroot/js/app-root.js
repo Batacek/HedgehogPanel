@@ -187,7 +187,7 @@ const App = () => {
         color: "var(--text-mute)",
         fontSize: 13
       }
-    }, "Loading\u2026"), /*#__PURE__*/React.createElement("style", null, "@keyframes spin { to { transform: rotate(360deg); } }"));
+    }, "Loading\u2026"));
   }
 
   /* Build breadcrumbs based on active page. */
