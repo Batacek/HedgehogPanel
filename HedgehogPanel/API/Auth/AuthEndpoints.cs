@@ -173,7 +173,7 @@ public static class AuthEndpoints
         });
 
         // Who am I
-        endpoints.MapGet("/api/me", (HttpContext ctx) =>
+        endpoints.MapGet("/api/me", (HttpContext ctx, IPanelModeProvider panelMode) =>
         {
             if (ctx.User?.Identity?.IsAuthenticated == true)
             {
@@ -185,7 +185,8 @@ public static class AuthEndpoints
                                   ?? (!string.IsNullOrWhiteSpace(username) ? username : "User");
                 var isAdmin = ctx.User.IsInRole("Admin") || ctx.User.Claims.Any(c => c.Type == ClaimTypes.Role && c.Value == "Admin");
                 Logger.Debug("Retrieved info for user {Username}.", username);
-                return Results.Ok(new { username, displayName, isAdmin });
+                // The mode lets the app warn that it runs as a demo.
+                return Results.Ok(new { username, displayName, isAdmin, mode = panelMode.Mode.ToString() });
             }
             Logger.Warning("Unauthenticated request to /api/me.");
             return Results.Unauthorized();
