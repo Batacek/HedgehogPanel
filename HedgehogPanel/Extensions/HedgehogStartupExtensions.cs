@@ -130,7 +130,11 @@ public static class HedgehogStartupExtensions
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
+        // Daemon tokens are encrypted in the database with a key kept outside it.
+        builder.Services.AddSingleton<SecretKey>();
+        builder.Services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
+        builder.Services.AddHostedService<DaemonTokenEncryption>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
 
         // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
