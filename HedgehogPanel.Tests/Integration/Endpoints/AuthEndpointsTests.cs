@@ -91,6 +91,8 @@ public class AuthEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(user.Username, body.GetProperty("username").GetString());
         Assert.False(body.GetProperty("isAdmin").GetBoolean());
+        // The seeded account has no names, like an administrator created in the setup.
+        Assert.Equal(user.Username, body.GetProperty("displayName").GetString());
     }
 
     [Fact]
