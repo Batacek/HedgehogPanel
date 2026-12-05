@@ -68,12 +68,15 @@ public static class NodeEndpoints
         {
             try
             {
+                var problem = NodeInputPolicy.Check(request.Name, request.IpAddress, request.Port, request.Description);
+                if (problem != null) return Results.BadRequest(new { error = problem });
+
                 Logger.Debug("Creating new node: {Name}", request.Name);
 
                 var node = new Node(
                     guid: Guid.NewGuid(),
-                    name: request.Name,
-                    ipAddress: request.IpAddress,
+                    name: request.Name.Trim(),
+                    ipAddress: NodeInputPolicy.NormalizeAddress(request.IpAddress),
                     port: request.Port,
                     description: request.Description
                 );
@@ -104,6 +107,9 @@ public static class NodeEndpoints
                     return Results.BadRequest(new { error = "Invalid node ID" });
                 }
 
+                var problem = NodeInputPolicy.Check(request.Name, request.IpAddress, request.Port, request.Description);
+                if (problem != null) return Results.BadRequest(new { error = problem });
+
                 Logger.Debug("Updating node: {NodeId}", nodeGuid);
 
                 var existingNode = await nodeRepository.GetByGuidAsync(nodeGuid);
@@ -117,8 +123,8 @@ public static class NodeEndpoints
                 // nothing else, so pairing state belongs to the pairing flow and survives an edit.
                 var updatedNode = new Node(
                     guid: nodeGuid,
-                    name: request.Name,
-                    ipAddress: request.IpAddress,
+                    name: request.Name.Trim(),
+                    ipAddress: NodeInputPolicy.NormalizeAddress(request.IpAddress),
                     port: request.Port,
                     description: request.Description,
                     status: existingNode.Status,
