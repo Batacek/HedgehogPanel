@@ -4,10 +4,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Persistence;
+using HedgehogPanel.Application.Services;
 using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Domain.Enums;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Persistence.Store;
+using HedgehogPanel.Infrastructure.Security;
 using Npgsql;
 using NpgsqlTypes;
 using HedgehogPanel.Domain.Exceptions;
@@ -20,13 +22,24 @@ public class NodeRepository : INodeRepository
     private readonly IDbConnectionFactory _connectionFactory;
     private readonly IInMemoryStore _store;
     private readonly HedgehogConfig _config;
+    private readonly ISecretProtector _secrets;
 
-    public NodeRepository(IDbConnectionFactory connectionFactory, IInMemoryStore store, HedgehogConfig config)
+    public NodeRepository(IDbConnectionFactory connectionFactory, IInMemoryStore store, HedgehogConfig config, ISecretProtector secrets)
     {
         _connectionFactory = connectionFactory;
         _store = store;
         _config = config;
+        _secrets = secrets;
     }
+
+    /// <summary>
+    /// The daemon token is encrypted in the database, bound to its node, so a token copied to
+    /// another row does not decrypt.
+    /// </summary>
+    private static string TokenContext(Guid nodeId) => $"nodes.daemon_token:{nodeId}";
+
+    private object ProtectedToken(Node node) =>
+        node.DaemonToken == null ? DBNull.Value : _secrets.Protect(node.DaemonToken, TokenContext(node.Guid));
 
     public async Task<Node?> GetByGuidAsync(Guid guid)
     {
@@ -146,7 +159,6 @@ public class NodeRepository : INodeRepository
             throw new DuplicateEntityException("Node", "name", node.Name);
         }
 
-        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "INSERT INTO nodes (uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen) VALUES (@id, @name, @ip, @port, @desc, @status, @daemonUuid, @daemonVersion, @protocolVersion, @token, @lastError, @lastSeen)";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", node.Guid);
@@ -158,7 +170,7 @@ public class NodeRepository : INodeRepository
         cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@daemonVersion", (object?)node.DaemonVersion ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@protocolVersion", (object?)node.ProtocolVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@token", (object?)node.DaemonToken ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@token", ProtectedToken(node));
         cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
 
@@ -218,14 +230,13 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        // TODO: encrypt the daemon token at rest. It is stored in plain text for now to keep development simple.
         const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
         cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@daemonVersion", (object?)node.DaemonVersion ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@protocolVersion", (object?)node.ProtocolVersion ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@token", (object?)node.DaemonToken ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@token", ProtectedToken(node));
         cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
         cmd.Parameters.AddWithValue("@id", node.Guid);
@@ -250,18 +261,32 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        // TODO: once the token is encrypted, match it by decrypting or comparing a keyed hash; a plain equality would stop working.
-        const string sql = "UPDATE nodes SET status = @status, daemon_version = @daemonVersion, protocol_version = @protocolVersion, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id AND daemon_token = @token";
-        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        // The state is written only while the node still has the token it was checked with, so a
+        // pairing that completed meanwhile is not overwritten. Encrypted tokens differ on every
+        // write, so they are compared after decrypting, with the row locked until the update.
+        await using var transaction = await npgsqlConn.BeginTransactionAsync();
+
+        await using (var lockCmd = new NpgsqlCommand("SELECT daemon_token FROM nodes WHERE uuid = @id FOR UPDATE", npgsqlConn, transaction))
+        {
+            lockCmd.Parameters.AddWithValue("@id", node.Guid);
+            var stored = await DbExceptionGuard.ExecuteAsync(() => lockCmd.ExecuteScalarAsync()) as string;
+            if (stored == null || _secrets.Unprotect(stored, TokenContext(node.Guid)) != node.DaemonToken)
+            {
+                return false;
+            }
+        }
+
+        const string sql = "UPDATE nodes SET status = @status, daemon_version = @daemonVersion, protocol_version = @protocolVersion, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn, transaction);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
         cmd.Parameters.AddWithValue("@daemonVersion", (object?)node.DaemonVersion ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@protocolVersion", (object?)node.ProtocolVersion ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
         cmd.Parameters.AddWithValue("@id", node.Guid);
-        cmd.Parameters.AddWithValue("@token", node.DaemonToken);
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+        await transaction.CommitAsync();
 
         if (result && _config.Cache.Enabled)
         {
@@ -270,6 +295,51 @@ public class NodeRepository : INodeRepository
         }
 
         return result;
+    }
+
+    public async Task<int> CountProtectedTokensAsync()
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        await using var cmd = new NpgsqlCommand("SELECT count(*) FROM nodes WHERE starts_with(daemon_token, @prefix)", npgsqlConn);
+        cmd.Parameters.AddWithValue("@prefix", AesGcmSecretProtector.ProtectedPrefix);
+        return Convert.ToInt32(await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteScalarAsync()));
+    }
+
+    public async Task<int> ProtectPlainTokensAsync()
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        var plain = new List<(Guid Id, string Token)>();
+        await using (var select = new NpgsqlCommand(
+            "SELECT uuid, daemon_token FROM nodes WHERE daemon_token IS NOT NULL AND NOT starts_with(daemon_token, @prefix)", npgsqlConn))
+        {
+            select.Parameters.AddWithValue("@prefix", AesGcmSecretProtector.ProtectedPrefix);
+            await using var reader = await DbExceptionGuard.ExecuteAsync(() => select.ExecuteReaderAsync());
+            while (await reader.ReadAsync()) plain.Add((reader.GetGuid(0), reader.GetString(1)));
+        }
+
+        var protectedCount = 0;
+        foreach (var (id, token) in plain)
+        {
+            // Only if the token is still the plain one read above.
+            await using var update = new NpgsqlCommand(
+                "UPDATE nodes SET daemon_token = @protected WHERE uuid = @id AND daemon_token = @plain", npgsqlConn);
+            update.Parameters.AddWithValue("@protected", _secrets.Protect(token, TokenContext(id)));
+            update.Parameters.AddWithValue("@id", id);
+            update.Parameters.AddWithValue("@plain", token);
+            protectedCount += await DbExceptionGuard.ExecuteAsync(() => update.ExecuteNonQueryAsync());
+        }
+
+        if (protectedCount > 0 && _config.Cache.Enabled)
+        {
+            foreach (var (id, _) in plain) _store.Remove<Node>(id);
+            InvalidateListCache();
+        }
+
+        return protectedCount;
     }
 
     public async Task<bool> DeleteAsync(Guid guid)
@@ -293,9 +363,11 @@ public class NodeRepository : INodeRepository
 
     private Node MapNode(NpgsqlDataReader reader)
     {
-        // TODO: decrypt the daemon token (column 9) once it is encrypted at rest.
+        var guid = reader.GetGuid(0);
+        // A token that cannot be decrypted reads as none, so the node shows up as needing a new pairing.
+        var token = reader.IsDBNull(9) ? null : _secrets.Unprotect(reader.GetString(9), TokenContext(guid));
         return new Node(
-            guid: reader.GetGuid(0),
+            guid: guid,
             name: reader.GetString(1),
             ipAddress: reader.GetString(2),
             port: reader.GetInt32(3),
@@ -304,7 +376,7 @@ public class NodeRepository : INodeRepository
             daemonUuid: reader.IsDBNull(6) ? (Guid?)null : reader.GetGuid(6),
             daemonVersion: reader.IsDBNull(7) ? null : reader.GetString(7),
             protocolVersion: reader.IsDBNull(8) ? null : reader.GetString(8),
-            daemonToken: reader.IsDBNull(9) ? null : reader.GetString(9),
+            daemonToken: token,
             lastError: reader.IsDBNull(10) ? null : reader.GetString(10),
             // Stored as UTC without a zone; marking the kind makes it serialize with a Z, so a browser does not read it as local time.
             lastSeen: reader.IsDBNull(11) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(11), DateTimeKind.Utc),
