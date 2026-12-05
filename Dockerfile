@@ -1,0 +1,23 @@
+# Hedgehog Panel: build with the .NET 8 SDK, run on the smaller ASP.NET runtime image.
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Restore first, so the packages layer is reused while only the code changes.
+COPY global.json HedgehogPanel/HedgehogPanel.csproj ./
+RUN mkdir HedgehogPanel && mv HedgehogPanel.csproj HedgehogPanel/ && dotnet restore HedgehogPanel/HedgehogPanel.csproj
+
+COPY . .
+RUN dotnet publish HedgehogPanel/HedgehogPanel.csproj -c Release --no-restore -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app .
+
+# data/ holds the panel identity, the setup code and the optional password pepper; logs/ the
+# log files. Both belong on volumes. The panel runs as the image's unprivileged "app" user.
+RUN mkdir -p /app/data /app/logs && chown -R app:app /app/data /app/logs
+USER app
+
+ENV ASPNETCORE_ENVIRONMENT=Production
+EXPOSE 5050
+ENTRYPOINT ["dotnet", "HedgehogPanel.dll"]
