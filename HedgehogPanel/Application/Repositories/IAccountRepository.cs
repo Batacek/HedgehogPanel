@@ -42,6 +42,12 @@ public interface IAccountRepository
     Task<int> CountPasswordHashesStartingWithAsync(string prefix);
 
     /// <summary>
+    /// Counts members of the <c>admin</c> group whose password hash does not start with
+    /// <paramref name="lockedHashPrefix"/>, that is administrators who can still sign in.
+    /// </summary>
+    Task<int> CountAdminsWhoCanSignInAsync(string lockedHashPrefix);
+
+    /// <summary>
     /// Asynchronously retrieves a paginated list of accounts.
     /// </summary>
     /// <param name="limit">The maximum number of accounts to retrieve.</param>

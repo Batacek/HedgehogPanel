@@ -24,12 +24,12 @@
   License:          Apache-2.0 license (Check LICENSE file)
 
   Database Engine:  PostgreSQL
-  Extension Used:   pgcrypto (UUID generation and password hashing)
+  Extension Used:   pgcrypto (UUID generation)
 
 ============================================================================
 */
 
--- Enable pgcrypto extension for UUID generation and hashing
+-- Enable pgcrypto extension for UUID generation
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- Drop tables if they exist to start fresh
@@ -53,7 +53,7 @@ CREATE TABLE users (
                        firstname VARCHAR,
                        middlename VARCHAR,
                        lastname VARCHAR,
-                       password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel; the seed rows below use crypt() and are upgraded at first sign-in
+                       password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel, or a locked$ marker for a locked account
                        created_at TIMESTAMP DEFAULT now()
 );
 
@@ -194,55 +194,11 @@ CREATE INDEX idx_user_security_events_actor_time
     ON user_security_events (actor_user_id, occurred_at_utc DESC);
 
 
--- Insert default users with hashed passwords (using bcrypt)
-INSERT INTO users (username, email, firstname, middlename, lastname, password_hash, created_at)
-VALUES
-    ('admin', 'admin@example.batacek.eu', 'Admin', NULL, 'User', crypt('admin123', gen_salt('bf')), NOW()),
-    ('default_user', 'default@example.batacek.eu', 'Default', NULL, 'User', crypt('user123', gen_salt('bf')), NOW())
-ON CONFLICT (username) DO NOTHING;
-
--- Check inserted users
-SELECT * FROM users;
-
--- Insert default servers
-INSERT INTO servers (name, description, hostname, daemon_port, created_at)
-VALUES ('Main Server', 'Primary production server', 'main.hedgehog.batacek.eu', 50051, NOW()),
-       ('Backup Server', 'Backup and redundancy server', 'backup.hedgehog.batacek.eu', 50051, NOW()),
-       ('Development Server', 'Development and testing environment', 'dev.hedgehog.batacek.eu', 50051, NOW());
-
--- Assign servers to admin user (using subquery to get admin's UUID)
-INSERT INTO server_owners (server_uuid, user_uuid, group_uuid)
-SELECT s.uuid, u.uuid, NULL
-FROM servers s
-         CROSS JOIN users u
-WHERE u.username = 'admin';
-
--- Check inserted servers and their ownership
-SELECT s.name, u.username, s.description
-FROM servers s
-         JOIN server_owners so ON s.uuid = so.server_uuid
-         JOIN users u ON so.user_uuid = u.uuid;
-
--- Insert default groups
+-- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
 VALUES ('admin', 'Administrators', NOW()),
        ('default', 'Default users', NOW());
 
--- Add users to their respective groups
-INSERT INTO user_groups (user_uuid, group_uuid, priority)
-SELECT u.uuid, g.uuid, 100
-FROM users u, groups g
-WHERE u.username = 'admin' AND g.name = 'admin';
-
-INSERT INTO user_groups (user_uuid, group_uuid, priority)
-SELECT u.uuid, g.uuid, 0
-FROM users u, groups g
-WHERE u.username = 'default_user' AND g.name = 'default';
-
--- Check inserted groups and memberships
-SELECT name, description FROM groups;
-SELECT u.username, g.name AS group_name, ug.priority
-FROM user_groups ug
-JOIN users u ON ug.user_uuid = u.uuid
-JOIN groups g ON ug.group_uuid = g.uuid
-ORDER BY u.username, ug.priority DESC;
+-- No accounts or servers are seeded here. A production panel asks for its first
+-- administrator in the first-run setup; a demo panel creates the demo accounts and
+-- sample servers itself when it starts (see DefaultAccounts in the panel).

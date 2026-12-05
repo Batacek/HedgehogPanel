@@ -52,8 +52,9 @@
           <button class="btn primary" type="submit" id="lbl-submit">Sign in</button>
         </form>
 
-        <div class="ext-help" id="lbl-help">
-          Default credentials: <code>admin</code> / <code>admin123</code>
+        <!-- Shown only when the panel runs in demo mode -->
+        <div class="ext-help" id="lbl-help" hidden>
+          Demo credentials: <code>admin</code> / <code>admin123</code>
         </div>
       </div>
     </div>
@@ -68,7 +69,7 @@
         username: 'Username',
         password: 'Password',
         submit:   'Sign in',
-        help:     'Default credentials: <code>admin</code> / <code>admin123</code>',
+        help:     'Demo panel. Sign in with <code>admin</code> / <code>admin123</code>.',
         tagline:  'Infrastructure management, simplified.',
         subline:  'Monitor services, manage nodes, and control your infrastructure from one place.',
         errBoth:  'Please enter both username and password.',
@@ -85,7 +86,7 @@
         username: 'Uživatelské jméno',
         password: 'Heslo',
         submit:   'Přihlásit se',
-        help:     'Výchozí přihlašovací údaje: <code>admin</code> / <code>admin123</code>',
+        help:     'Demo panel. Přihlaste se jako <code>admin</code> / <code>admin123</code>.',
         tagline:  'Správa infrastruktury, zjednodušeně.',
         subline:  'Sledujte služby, spravujte uzly a ovládejte infrastrukturu z jednoho místa.',
         errBoth:  'Zadejte prosím uživatelské jméno i heslo.',
@@ -125,6 +126,17 @@
       document.querySelectorAll('.lang-btn').forEach(btn => {
         btn.addEventListener('click', () => setLang(btn.dataset.lang));
       });
+
+      // The demo credentials are public only on a demo panel; a panel without an
+      // administrator sends people to the first-run setup instead.
+      fetch('/api/setup/status', { credentials: 'same-origin' })
+        .then(res => res.ok ? res.json() : null)
+        .then(status => {
+          if (!status) return;
+          if (status.required) { window.location.replace('/html/setup.html'); return; }
+          document.getElementById('lbl-help').hidden = status.mode !== 'Demo';
+        })
+        .catch(() => { /* the form works without it */ });
     });
 
     (function() {

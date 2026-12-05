@@ -218,6 +218,22 @@ public class AccountRepository : IAccountRepository
         return Convert.ToInt32(count);
     }
 
+    public async Task<int> CountAdminsWhoCanSignInAsync(string lockedHashPrefix)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        const string sql = @"SELECT count(DISTINCT u.uuid)
+                             FROM users u
+                             JOIN user_groups ug ON ug.user_uuid = u.uuid
+                             JOIN groups g ON g.uuid = ug.group_uuid
+                             WHERE g.name = 'admin' AND NOT starts_with(u.password_hash, @locked)";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@locked", lockedHashPrefix);
+        var count = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteScalarAsync());
+        return Convert.ToInt32(count);
+    }
+
 
     private async Task<Group[]> LoadUserGroupsAsync(Guid userGuid, NpgsqlConnection connection)
     {

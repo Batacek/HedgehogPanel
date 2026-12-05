@@ -62,6 +62,7 @@ const TRANSLATIONS = {
     "top.account": "Account settings",
     "top.signout": "Odhlásit se",
     "top.role.admin": "Administrator",
+    "demo.banner": "Demo panel: výchozí účty mají veřejná hesla. Pro skutečné použití spusťte panel s Panel__Mode=Production.",
     "top.role.user": "User",
     /* sidebar toggle */
     "side.collapse": "Sbalit sidebar",
@@ -416,6 +417,7 @@ const TRANSLATIONS = {
     "top.account": "Account settings",
     "top.signout": "Sign out",
     "top.role.admin": "Administrator",
+    "demo.banner": "Demo panel: the default accounts have public passwords. Run the panel with Panel__Mode=Production for real use.",
     "top.role.user": "User",
     "side.collapse": "Collapse sidebar",
     "side.expand": "Expand sidebar",
