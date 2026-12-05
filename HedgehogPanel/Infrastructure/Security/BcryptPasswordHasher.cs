@@ -21,6 +21,7 @@ namespace HedgehogPanel.Infrastructure.Security;
 /// <item><c>hh1p$</c> + bcrypt: the same, with the pepper as the HMAC key.</item>
 /// <item><c>$2a$</c>… with no prefix: a hash written by PostgreSQL's <c>crypt()</c> before the
 /// panel hashed passwords itself. It still verifies and is replaced at the next sign-in.</item>
+/// <item><c>locked$</c>…: no hash at all, but a locked account (see <see cref="DefaultAccounts"/>).</item>
 /// </list>
 /// <para>A hash is replaced at sign-in whenever it is weaker than the current settings: a lower
 /// work factor, no pepper while one is configured, or the old format.</para>
@@ -72,6 +73,12 @@ public sealed class BcryptPasswordHasher : IPasswordHasher
 
     public PasswordCheck Verify(string password, string storedHash)
     {
+        if (storedHash.StartsWith(DefaultAccounts.LockedHashPrefix, StringComparison.Ordinal))
+        {
+            // A locked account: nothing verifies, and that is expected rather than worth a warning.
+            return PasswordCheck.Failed;
+        }
+
         if (storedHash.StartsWith(PepperedHashPrefix, StringComparison.Ordinal))
         {
             var key = _pepper.Key;
