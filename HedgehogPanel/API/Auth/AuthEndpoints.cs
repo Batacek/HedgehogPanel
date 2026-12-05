@@ -35,7 +35,7 @@ public static class AuthEndpoints
             var password = req.Password;
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-            if (username.Length > 64 || password.Length > 256)
+            if (username.Length > 64 || password.Length > PasswordPolicy.MaxLength)
             {
                 return Results.BadRequest(new { error = "Invalid credentials.", lockoutTimeRemaining = (string?)null });
             }

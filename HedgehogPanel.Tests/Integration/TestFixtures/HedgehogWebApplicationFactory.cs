@@ -31,6 +31,9 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>
 
         // The background checks would change node status behind the tests' backs.
         Environment.SetEnvironmentVariable("Daemon__PollingEnabled", "false");
+
+        // The lowest bcrypt work factor, accepted in Development only, keeps the many logins fast.
+        Environment.SetEnvironmentVariable("Security__Passwords__WorkFactor", TestPasswords.WorkFactor.ToString());
     }
 
     /// <summary>When true, antiforgery validation is replaced with a no-op so POST/PUT/DELETE

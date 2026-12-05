@@ -53,7 +53,7 @@ CREATE TABLE users (
                        firstname VARCHAR,
                        middlename VARCHAR,
                        lastname VARCHAR,
-                       password_hash VARCHAR NOT NULL, -- Stores bcrypt hashes (via pgcrypto crypt())
+                       password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel; the seed rows below use crypt() and are upgraded at first sign-in
                        created_at TIMESTAMP DEFAULT now()
 );
 

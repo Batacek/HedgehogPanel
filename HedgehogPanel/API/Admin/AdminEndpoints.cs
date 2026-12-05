@@ -90,13 +90,11 @@ public static class AdminEndpoints
                 }
             }
             
-            // Validate password strength
-            if (req.Password.Length < 8)
-                return Results.BadRequest(new { error = "Password must be at least 8 characters long." });
-            
-            if (req.Password.Length > 256)
-                return Results.BadRequest(new { error = "Password must not exceed 256 characters." });
-            
+            // The same rules the account service enforces, checked here for a friendly 400.
+            var passwordProblem = PasswordPolicy.Check(req.Password);
+            if (passwordProblem != null)
+                return Results.BadRequest(new { error = passwordProblem });
+
             try
             {
                 var acc = await accountService.CreateAccountAsync(req.Username.Trim(), req.Email.Trim(), req.Password,
