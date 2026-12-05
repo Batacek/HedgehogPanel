@@ -176,7 +176,7 @@ public class NodeEndpointsSecurityTests : IClassFixture<HedgehogWebApplicationFa
     {
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
         var store = new InMemoryStore(new Mock<ILoggerService>().Object, config);
-        return new NodeRepository(new EndpointTestConnectionFactory(_db.ConnectionString), store, config);
+        return new NodeRepository(new EndpointTestConnectionFactory(_db.ConnectionString), store, config, TestSecrets.Protector());
     }
 
     /// <summary>
