@@ -35,6 +35,12 @@ public static class ConfigLoader
         var dbName = Environment.GetEnvironmentVariable("DB_NAME");
         if (!string.IsNullOrEmpty(dbName)) config.Database.Name = dbName;
 
+        var dbSslMode = Environment.GetEnvironmentVariable("DB_SSL_MODE");
+        if (!string.IsNullOrEmpty(dbSslMode)) config.Database.SslMode = dbSslMode;
+
+        var dbRootCert = Environment.GetEnvironmentVariable("DB_ROOT_CERT");
+        if (!string.IsNullOrEmpty(dbRootCert)) config.Database.RootCertificate = dbRootCert;
+
         return config;
     }
 }
