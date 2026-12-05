@@ -36,6 +36,9 @@ public class SecurityTests : IClassFixture<HedgehogWebApplicationFactory>
         Assert.True(response.Headers.Contains("Content-Security-Policy"));
         var csp = string.Join(" ", response.Headers.GetValues("Content-Security-Policy"));
         Assert.Contains("default-src 'self'", csp);
+        Assert.Contains("style-src 'self';", csp);
+        Assert.DoesNotContain("'unsafe-inline'", csp);
+        Assert.DoesNotContain("data:", csp);
     }
 
     [Fact]
