@@ -78,18 +78,11 @@ public static class AdminEndpoints
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
-            // Validate username format/length (align with login rules)
-            if (req.Username.Trim().Length > 64)
-                return Results.BadRequest(new { error = "Username must not exceed 64 characters." });
-            
-            foreach (var ch in req.Username.Trim())
-            {
-                if (!(char.IsLetterOrDigit(ch) || ch == '.' || ch == '_' || ch == '-'))
-                {
-                    return Results.BadRequest(new { error = "Username can only contain letters, digits, dots, underscores, and hyphens." });
-                }
-            }
-            
+            // The same rules the login form and the first-run setup apply.
+            var usernameProblem = UsernamePolicy.Check(req.Username);
+            if (usernameProblem != null)
+                return Results.BadRequest(new { error = usernameProblem });
+
             // The same rules the account service enforces, checked here for a friendly 400.
             var passwordProblem = PasswordPolicy.Check(req.Password);
             if (passwordProblem != null)
