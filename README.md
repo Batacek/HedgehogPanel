@@ -33,7 +33,7 @@ Hedgehog Panel consists of two main components:
 2. `docker compose up -d --build`
 3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
 
-Back up the `db-data` and `panel-data` volumes. `panel-data` holds the panel's identity, which paired daemons recognise it by, and the password pepper when it is on.
+Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on.
 
 `HedgehogPanel/.env.example` is for running the panel without Docker (`dotnet run`).
 
@@ -74,6 +74,8 @@ A database created before this has only one role, the superuser, and the panel k
      -v app_user=hedgehog_app -v app_password='<new password>' -f /deploy/app-role.sql
    ```
 3. In `.env`, set `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` to the old `DB_USER` and `DB_PASSWORD`, and `DB_USER` and `DB_PASSWORD` to the new role. Then `docker compose up -d`.
+
+Group names are unique in databases created from the current `create.sql`; the panel checks it either way. To add the constraint to an older database, once it has no duplicate names: `ALTER TABLE groups ADD CONSTRAINT groups_name_key UNIQUE (name);`
 
 For a database on another machine, require TLS:
 
@@ -187,8 +189,13 @@ A daemon trusts a panel by the token it issued and the panel's UUID, which the p
 
 Keep `data/panel-identity` with the panel (in Docker, on a volume), so that an update does not change the identity.
 
+### The daemon tokens
+
+The token a daemon issued is stored encrypted (AES-256-GCM) in `nodes.daemon_token`, bound to its node, and never sent to the browser. The key is kept outside the database, in `data/secret-key` (created on first start, readable only by the panel's account), or given as `Security__SecretKey` (32 bytes, Base64). Tokens stored in plain text by earlier versions are encrypted at the next start.
+
+Back the key up with the panel identity. A panel that finds encrypted tokens but no key refuses to start rather than create a new key that cannot read them. If the key is lost for good, clear the tokens (`UPDATE nodes SET daemon_token = NULL`) and pair the nodes again.
+
 ### Known limitations
 
 - **No TLS.** The connection between panel and daemon is plain HTTP/2, so use it only on a network you trust, such as a private network or a VPN.
-- **The daemon token is stored unencrypted** in the `nodes.daemon_token` column of the database. It is never sent to the browser. Encrypting it is planned.
 - Nodes cannot be edited or deleted from the page yet, only through the API.
