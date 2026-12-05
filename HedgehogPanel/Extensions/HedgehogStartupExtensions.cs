@@ -300,8 +300,10 @@ public static class HedgehogStartupExtensions
             context.Response.Headers.Append("Content-Security-Policy", 
                 "default-src 'self'; " +
                 $"script-src 'self' 'nonce-{nonce}'; " +
-                "style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data:; " +
+                // No inline styles or data: images: every stylesheet and image is a file of the panel's
+                // own. Styles that scripts set through the DOM (such as React's style props) still work.
+                "style-src 'self'; " +
+                "img-src 'self'; " +
                 "font-src 'self'; " +
                 "connect-src 'self'; " +
                 "frame-ancestors 'none'; " +
