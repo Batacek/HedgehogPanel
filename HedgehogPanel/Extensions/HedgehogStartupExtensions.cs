@@ -70,6 +70,7 @@ public static class HedgehogStartupExtensions
         builder.Host.UseSerilog();
 
         ConfigureAllowedHosts(builder, config, logger);
+        builder.Services.AddReverseProxySupport(config, logger);
 
         if (config.Security.Cors.Enabled && config.Security.Cors.AllowedOrigins.Length == 0)
         {
@@ -111,6 +112,7 @@ public static class HedgehogStartupExtensions
         if (string.IsNullOrEmpty(config.Database.Name)) throw new InvalidOperationException("DB_NAME (Database.Name) must be set.");
         
         var connectionString = config.Database.ConnectionString;
+        WarnIfDatabaseTrafficMayBePlain(config.Database, logger);
 
         builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(connectionString));
         builder.Services.AddSingleton<IDbConnectionFactory, NpgsqlConnectionFactory>();
@@ -275,6 +277,9 @@ public static class HedgehogStartupExtensions
     {
         var config = app.Services.GetRequiredService<HedgehogConfig>();
         var logger = HedgehogLogger.ForContext<WebApplication>();
+
+        // First of all, so every middleware below sees the client instead of a reverse proxy.
+        app.UseReverseProxySupport(config, app.Environment.IsDevelopment());
 
         // Initialize static logger with database logger
         var dbLogger = app.Services.GetRequiredService<DatabaseLoggerService>();
@@ -586,6 +591,46 @@ public static class HedgehogStartupExtensions
         }
 
         builder.Services.Configure<HostFilteringOptions>(options => options.AllowedHosts = hosts);
+    }
+
+    /// <summary>
+    /// Warns when the database looks like it is on another network but TLS is not required. A
+    /// name without a dot (such as a Docker service) or a private address counts as local.
+    /// </summary>
+    private static void WarnIfDatabaseTrafficMayBePlain(DatabaseConfig database, ILoggerService logger)
+    {
+        var mode = (database.SslMode ?? "Prefer").Trim().ToLowerInvariant();
+        if (mode is "require" or "verifyca" or "verify-ca" or "verifyfull" or "verify-full") return;
+
+        var host = database.Host.Trim();
+        bool remote;
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var address))
+        {
+            remote = !System.Net.IPAddress.IsLoopback(address) && !IsPrivate(address);
+        }
+        else
+        {
+            remote = host.Contains('.') && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (remote)
+        {
+            logger.Warning("The database at {Host} is reached without requiring TLS (Database.SslMode {Mode}). " +
+                           "Set DB_SSL_MODE=Require, or VerifyFull with DB_ROOT_CERT, when it is on another network.",
+                host, database.SslMode ?? "Prefer");
+        }
+    }
+
+    private static bool IsPrivate(System.Net.IPAddress address)
+    {
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            return address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal;
+
+        var b = address.GetAddressBytes();
+        return b[0] == 10
+               || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+               || (b[0] == 192 && b[1] == 168)
+               || (b[0] == 100 && b[1] >= 64 && b[1] <= 127); // carrier-grade NAT, also used by Tailscale
     }
 
     private static void InitializeSerilog(HedgehogConfig config)

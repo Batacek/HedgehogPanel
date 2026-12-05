@@ -80,7 +80,8 @@ public static class AuthEndpoints
 
                 var claims = new List<Claim>
                 {
-                    new Claim(ClaimTypes.Name, account.FullName ?? username),
+                    // FullName is empty, never null, for an account without names, such as one from the setup.
+                    new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName),
                     new Claim(ClaimTypes.NameIdentifier, account.Guid.ToString()),
                     new Claim("username", account.Username),
                     new Claim("guid", account.Guid.ToString())
