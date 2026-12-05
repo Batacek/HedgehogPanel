@@ -10,6 +10,7 @@ using HedgehogPanel.Domain.Enums;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Exceptions;
 using HedgehogPanel.Infrastructure.Persistence.PostgreSQL.Repositories;
+using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Tests.Integration.TestFixtures;
 using Moq;
@@ -31,7 +32,7 @@ public class NodeRepositoryTests
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
         var mockLogger = new Mock<ILoggerService>();
         var store = new InMemoryStore(mockLogger.Object, config);
-        _repository = new NodeRepository(connectionFactory, store, config);
+        _repository = new NodeRepository(connectionFactory, store, config, TestSecrets.Protector());
     }
 
     [Fact]
@@ -508,6 +509,83 @@ public class NodeRepositoryTests
         var paired = await _repository.ListPairedAsync();
 
         Assert.Empty(paired);
+    }
+
+    [Fact]
+    public async Task DaemonToken_IsStoredEncryptedAndReadBack()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var node = await PairedNodeAsync("Encrypted", "a-very-secret-token");
+
+        var raw = await RawTokenAsync(node.Guid);
+        var retrieved = await _repository.GetByGuidAsync(node.Guid);
+
+        Assert.StartsWith(AesGcmSecretProtector.ProtectedPrefix, raw);
+        Assert.DoesNotContain("a-very-secret-token", raw);
+        Assert.Equal("a-very-secret-token", retrieved!.DaemonToken);
+    }
+
+    [Fact]
+    public async Task DaemonToken_CopiedToAnotherNode_DoesNotDecrypt()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var source = await PairedNodeAsync("Source", "token-of-source");
+        var target = await PairedNodeAsync("Target", "token-of-target");
+        await SetRawTokenAsync(target.Guid, await RawTokenAsync(source.Guid));
+
+        var retrieved = await _repository.GetByGuidAsync(target.Guid);
+
+        // Reads as no token, so the node needs a new pairing instead of using another node's token.
+        Assert.Null(retrieved!.DaemonToken);
+    }
+
+    [Fact]
+    public async Task ProtectPlainTokensAsync_EncryptsTokensFromBeforeEncryption()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var node = await PairedNodeAsync("Legacy", "placeholder");
+        await SetRawTokenAsync(node.Guid, "plain-token-from-an-old-version");
+
+        // Still readable before it is encrypted.
+        Assert.Equal("plain-token-from-an-old-version", (await _repository.GetByGuidAsync(node.Guid))!.DaemonToken);
+
+        var first = await _repository.ProtectPlainTokensAsync();
+        var second = await _repository.ProtectPlainTokensAsync();
+
+        Assert.Equal(1, first);
+        Assert.Equal(0, second);
+        Assert.StartsWith(AesGcmSecretProtector.ProtectedPrefix, await RawTokenAsync(node.Guid));
+        Assert.Equal("plain-token-from-an-old-version", (await _repository.GetByGuidAsync(node.Guid))!.DaemonToken);
+        Assert.Equal(1, await _repository.CountProtectedTokensAsync());
+    }
+
+    private async Task<Node> PairedNodeAsync(string name, string token)
+    {
+        var node = TestDataBuilder.CreateTestNode(name, $"10.9.0.{Random.Shared.Next(2, 250)}", 50051);
+        await _repository.CreateAsync(node);
+        var paired = new Node(node.Guid, node.Name, node.IpAddress, node.Port,
+            status: NodeStatus.Online, daemonUuid: Guid.NewGuid(), daemonToken: token, lastSeen: DateTime.UtcNow);
+        Assert.True(await _repository.SavePairingAsync(paired));
+        return paired;
+    }
+
+    private async Task<string> RawTokenAsync(Guid id)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("SELECT daemon_token FROM nodes WHERE uuid = @id", conn);
+        cmd.Parameters.AddWithValue("id", id);
+        return (string)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    private async Task SetRawTokenAsync(Guid id, string value)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("UPDATE nodes SET daemon_token = @t WHERE uuid = @id", conn);
+        cmd.Parameters.AddWithValue("t", value);
+        cmd.Parameters.AddWithValue("id", id);
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private class TestConnectionFactory : IDbConnectionFactory
