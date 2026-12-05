@@ -645,7 +645,9 @@ public static class HedgehogStartupExtensions
                 .MinimumLevel.Is(Enum.TryParse<Serilog.Events.LogEventLevel>(config.Logging.Level, true, out var level) ? level : Serilog.Events.LogEventLevel.Information)
                 .Enrich.FromLogContext()
                 .Enrich.WithMachineName()
-                .Enrich.WithThreadId();
+                .Enrich.WithThreadId()
+                // Last, so it also covers properties the other enrichers added.
+                .Enrich.With<ControlCharacterEnricher>();
 
             if (config.Logging.LogToConsole)
             {
