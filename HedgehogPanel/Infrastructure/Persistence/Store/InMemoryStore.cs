@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Configuration;
@@ -17,8 +18,10 @@ public class InMemoryStore : IInMemoryStore
     private readonly ConcurrentDictionary<string, CacheEntry> _entities = new();
     private readonly ConcurrentDictionary<string, CacheEntry> _relations = new();
     private readonly ConcurrentDictionary<string, Task> _inflightLoads = new();
+    private long _writes;
 
-    private record CacheEntry(object Data, DateTime? Expiry);
+    /// <param name="Order">When the entry was written, relative to the others, for evicting the oldest.</param>
+    private record CacheEntry(object Data, DateTime? Expiry, long Order);
 
     public InMemoryStore(ILoggerService logger, HedgehogConfig config)
     {
@@ -57,7 +60,9 @@ public class InMemoryStore : IInMemoryStore
 
     public void Set<T>(Guid id, T entity) where T : class
     {
-        _entities[GetKey<T>(id)] = new CacheEntry(entity, GetExpiry());
+        var key = GetKey<T>(id);
+        MakeRoom(_entities, key);
+        _entities[key] = NewEntry(entity);
         _logger.Debug("Stored entity {Type}:{Id} in memory store.", typeof(T).Name, id);
     }
 
@@ -84,7 +89,36 @@ public class InMemoryStore : IInMemoryStore
 
     public void SetRelation(string key, IEnumerable<Guid> ids)
     {
-        _relations[key] = new CacheEntry(ids.ToList(), GetExpiry());
+        MakeRoom(_relations, key);
+        _relations[key] = NewEntry(ids.ToList());
+    }
+
+    private CacheEntry NewEntry(object data) => new(data, GetExpiry(), Interlocked.Increment(ref _writes));
+
+    /// <summary>
+    /// Keeps each map within <see cref="CacheConfig.EntityLimit"/> (0 means no limit), so keys
+    /// that requests can influence cannot grow memory without bound. Expired entries go first,
+    /// then the oldest tenth, so eviction does not run on every write once the store is full.
+    /// </summary>
+    private void MakeRoom(ConcurrentDictionary<string, CacheEntry> map, string incomingKey)
+    {
+        var limit = _config.Cache.EntityLimit;
+        if (limit <= 0 || map.Count < limit || map.ContainsKey(incomingKey)) return;
+
+        foreach (var expired in map.Where(e => IsExpired(e.Value)).Select(e => e.Key).ToList())
+        {
+            map.TryRemove(expired, out _);
+        }
+
+        if (map.Count < limit) return;
+
+        var excess = map.Count - limit + Math.Max(1, limit / 10);
+        foreach (var oldest in map.OrderBy(e => e.Value.Order).Take(excess).Select(e => e.Key).ToList())
+        {
+            map.TryRemove(oldest, out _);
+        }
+
+        _logger.Debug("Memory store reached its limit of {Limit} entries; evicted the {Count} oldest.", limit, excess);
     }
 
     public void RemoveRelation(string key)
