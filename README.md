@@ -25,6 +25,66 @@ Hedgehog Panel consists of two main components:
 | Database  | PostgreSQL           |
 
 ---
+## Running with Docker
+
+`compose.yaml` runs the panel and PostgreSQL. The panel listens on `127.0.0.1` only, for a reverse proxy on the same machine.
+
+1. `cp .env.example .env` and fill it in: passwords (for example `openssl rand -base64 32`) and `ALLOWED_HOSTS`, the host name people will use.
+2. `docker compose up -d --build`
+3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
+
+Back up the `db-data` and `panel-data` volumes. `panel-data` holds the panel's identity, which paired daemons recognise it by, and the password pepper when it is on.
+
+`HedgehogPanel/.env.example` is for running the panel without Docker (`dotnet run`).
+
+### Running behind a reverse proxy
+
+The proxy terminates TLS and passes the client's address and scheme on. For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5050;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+The panel believes those headers only from proxies it trusts. Without that, every client shares the proxy's address: one client can use up the login limit for everyone, and the audit log records the proxy. The panel also cannot tell that the request was HTTPS, so it sends no HSTS.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__TrustedProxies` | empty | Proxy addresses or CIDR networks, separated by semicolons. Empty trusts only a proxy on the same machine talking over loopback |
+| `Security__Https__Hsts` | `true` | Send `Strict-Transport-Security` on HTTPS responses (not in Development, never for localhost) |
+| `Security__Https__HstsMaxAgeDays` | `365` | How long browsers remember to use only HTTPS |
+| `Security__Https__RedirectToHttps` | `false` | Redirect plain HTTP to HTTPS on port 443. Usually the proxy does this |
+
+With `compose.yaml`, a proxy on the host reaches the panel from the gateway of the containers' network, so `TRUSTED_PROXIES` is that gateway (`172.30.120.1`, matching `PANEL_SUBNET`). That is safe because the port is published on `127.0.0.1` only. If you publish it on all interfaces, do not trust the gateway: every connection would come from it.
+
+### Database
+
+On a new database, `compose.yaml` creates two roles: `DB_ADMIN_USER`, the superuser, for administration only, and `DB_USER`, which the panel connects as and which can only read and change rows (`deploy/postgres/app-role.sql`).
+
+A database created before this has only one role, the superuser, and the panel keeps using it until you switch:
+
+1. Update and recreate the containers: `docker compose down` and `docker compose up -d --build`. The containers' network now has a fixed subnet, which needs the `down`; the volumes and their data stay.
+2. Create the panel's role, as the existing superuser:
+   ```sh
+   docker compose exec -T db psql -U <current DB_USER> -d <DB_NAME> \
+     -v app_user=hedgehog_app -v app_password='<new password>' -f /deploy/app-role.sql
+   ```
+3. In `.env`, set `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` to the old `DB_USER` and `DB_PASSWORD`, and `DB_USER` and `DB_PASSWORD` to the new role. Then `docker compose up -d`.
+
+For a database on another machine, require TLS:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DB_SSL_MODE` | empty (Npgsql's `Prefer`) | `Disable`, `Allow`, `Prefer`, `Require`, `VerifyCA` or `VerifyFull`. `Prefer` silently falls back to plain text |
+| `DB_ROOT_CERT` | empty | CA certificate (PEM) to verify the server with `VerifyCA` or `VerifyFull` |
+
+The panel warns at startup when the database looks remote and TLS is not required. The connection string is built with Npgsql's builder, so any character is safe in the password.
+
+---
 ## Production and demo mode
 
 The panel runs in one of two modes, set with `Panel__Mode`:
