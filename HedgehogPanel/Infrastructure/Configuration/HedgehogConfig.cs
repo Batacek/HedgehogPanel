@@ -10,6 +10,40 @@ public class HedgehogConfig
     public DatabaseConfig Database { get; set; } = new();
     public CacheConfig Cache { get; set; } = new();
     public IdentityConfig Identity { get; set; } = new();
+    public PanelConfig Panel { get; set; } = new();
+    public SetupConfig Setup { get; set; } = new();
+}
+
+public class PanelConfig
+{
+    /// <summary>
+    /// <c>Production</c> or <c>Demo</c>. A demo panel keeps the well-known default accounts
+    /// and sample servers; a production panel locks those accounts and asks for its first
+    /// administrator in a setup. When empty: Demo in Development, Production otherwise.
+    /// </summary>
+    public string? Mode { get; set; }
+}
+
+/// <summary>The first-run setup of a production panel that has no administrator yet.</summary>
+public class SetupConfig
+{
+    /// <summary>
+    /// Always ask for the setup code, even right after startup. For a panel that is reachable
+    /// from the internet before its administrator gets to it.
+    /// </summary>
+    public bool RequireCode { get; set; } = false;
+
+    /// <summary>How long after startup the setup can be started without the code.</summary>
+    public int OpenMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// How long a started setup stays reserved for the browser that started it without any
+    /// activity. After that someone else may start it.
+    /// </summary>
+    public int ReservationMinutes { get; set; } = 10;
+
+    /// <summary>Where the setup code is written next to the console log.</summary>
+    public string CodeFile { get; set; } = "data/setup-code";
 }
 
 public class IdentityConfig
