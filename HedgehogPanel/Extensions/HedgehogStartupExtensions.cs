@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using Serilog;
 using HedgehogPanel.API;
+using HedgehogPanel.API.Setup;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Persistence;
@@ -135,6 +136,14 @@ public static class HedgehogStartupExtensions
         builder.Services.AddHostedService(sp => sp.GetRequiredService<PasswordPepper>());
         builder.Services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
 
+        // Demo or production, and the first-run setup. The initializer runs after the pepper, so
+        // the default accounts are hashed with the right settings, and before the first request.
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IPanelModeProvider, PanelModeProvider>();
+        builder.Services.AddSingleton<FirstRunSetup>();
+        builder.Services.AddHostedService<PanelModeInitializer>();
+        builder.Services.AddHostedService<SetupAnnouncer>();
+
         builder.Services.AddSingleton<IAccountService, AccountService>();
         builder.Services.AddSingleton<IServerService, ServerService>();
         builder.Services.AddSingleton<IGroupService, GroupService>();
@@ -201,6 +210,20 @@ public static class HedgehogStartupExtensions
                 return RateLimitPartition.GetSlidingWindowLimiter($"login:{ip}", _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(5),
+                    SegmentsPerWindow = 5,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                });
+            });
+
+            // Setup codes: on top of five wrong codes replacing the code, one address cannot keep trying.
+            options.AddPolicy(SetupEndpoints.RateLimitPolicy, httpContext =>
+            {
+                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetSlidingWindowLimiter($"setup:{ip}", _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 20,
                     Window = TimeSpan.FromMinutes(5),
                     SegmentsPerWindow = 5,
                     QueueLimit = 0,
@@ -379,6 +402,7 @@ public static class HedgehogStartupExtensions
             var path = context.Request.Path;
             bool isApi = path.StartsWithSegments("/api");
             bool isLoginPage = path.Equals("/html/login.html", StringComparison.OrdinalIgnoreCase);
+            bool isSetupPage = path.Equals("/html/setup.html", StringComparison.OrdinalIgnoreCase);
             bool isCss = path.StartsWithSegments("/html/css") || path.Value?.EndsWith(".css", StringComparison.OrdinalIgnoreCase) == true;
             bool isJs = path.StartsWithSegments("/html/js") || path.Value?.EndsWith(".js", StringComparison.OrdinalIgnoreCase) == true;
             bool isAsset = isCss || isJs || path.StartsWithSegments("/favicon.ico") || path.StartsWithSegments("/html/images") || path.StartsWithSegments("/html/assets");
@@ -389,7 +413,7 @@ public static class HedgehogStartupExtensions
             {
                 if (!isAuthenticated)
                 {
-                    if (path == "/" || (path.StartsWithSegments("/html") && !isLoginPage && !isAsset))
+                    if (path == "/" || (path.StartsWithSegments("/html") && !isLoginPage && !isSetupPage && !isAsset))
                     {
                         context.Response.Redirect("/html/login.html");
                         return;
@@ -480,16 +504,17 @@ public static class HedgehogStartupExtensions
                 statusCode: 500);
         }).AllowAnonymous();
 
-        app.MapGet("/html/login.html", async (HttpContext ctx, IWebHostEnvironment env) =>
+        app.MapGet("/html/login.html", async (HttpContext ctx, IWebHostEnvironment env, FirstRunSetup setup) =>
         {
-            var loginPath = Path.Combine(env.ContentRootPath, "Web", "wwwroot", "login.html");
-            var html = await File.ReadAllTextAsync(loginPath);
-            var nonce = ctx.Items["csp-nonce"]?.ToString() ?? "";
-            
-            // Inject nonce into the inline script tag
-            html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
-            
-            return Results.Content(html, "text/html; charset=utf-8");
+            // Nobody can sign in as an administrator until the first one exists.
+            if (setup.IsRequired) return Results.Redirect("/html/setup.html");
+            return await PageWithNonceAsync(ctx, env, "login.html");
+        }).AllowAnonymous();
+
+        app.MapGet("/html/setup.html", async (HttpContext ctx, IWebHostEnvironment env, FirstRunSetup setup) =>
+        {
+            if (!setup.IsRequired) return Results.Redirect("/html/login.html");
+            return await PageWithNonceAsync(ctx, env, "setup.html");
         }).AllowAnonymous();
         
         if (app.Environment.IsDevelopment())
@@ -500,6 +525,18 @@ public static class HedgehogStartupExtensions
         app.MapApi();
 
         return app;
+    }
+
+    /// <summary>
+    /// Serves a standalone page from wwwroot with this request's CSP nonce on its inline script,
+    /// which the Content-Security-Policy would block otherwise.
+    /// </summary>
+    private static async Task<IResult> PageWithNonceAsync(HttpContext ctx, IWebHostEnvironment env, string fileName)
+    {
+        var html = await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "Web", "wwwroot", fileName));
+        var nonce = ctx.Items["csp-nonce"]?.ToString() ?? "";
+        html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
+        return Results.Content(html, "text/html; charset=utf-8");
     }
 
     /// <summary>
