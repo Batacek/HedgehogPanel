@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Security.Claims;
+using System.Threading.Tasks;
+using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Logging;
@@ -174,7 +176,7 @@ public static class AuthEndpoints
         });
 
         // Who am I
-        endpoints.MapGet("/api/me", (HttpContext ctx, IPanelModeProvider panelMode) =>
+        endpoints.MapGet("/api/me", async (HttpContext ctx, IPanelModeProvider panelMode, ILocalIdRegistry localIds) =>
         {
             if (ctx.User?.Identity?.IsAuthenticated == true)
             {
@@ -186,14 +188,34 @@ public static class AuthEndpoints
                                   ?? (!string.IsNullOrWhiteSpace(username) ? username : "User");
                 var isAdmin = ctx.User.IsInRole("Admin") || ctx.User.Claims.Any(c => c.Type == ClaimTypes.Role && c.Value == "Admin");
                 Logger.Debug("Retrieved info for user {Username}.", username);
+                var localId = await LoadOwnAddressAsync(ctx, localIds);
                 // The mode lets the app warn that it runs as a demo.
-                return Results.Ok(new { username, displayName, isAdmin, mode = panelMode.Mode.ToString() });
+                return Results.Ok(new
+                {
+                    username, displayName, isAdmin, mode = panelMode.Mode.ToString(),
+                    localId = localId?.LocalId, localDn = localId?.LocalDn
+                });
             }
             Logger.Warning("Unauthenticated request to /api/me.");
             return Results.Unauthorized();
         }).RequireAuthorization();
 
         return endpoints;
+    }
+
+    /// <summary>The user's own short address; none when it cannot be read.</summary>
+    private static async Task<UserLocalId?> LoadOwnAddressAsync(HttpContext ctx, ILocalIdRegistry localIds)
+    {
+        if (!Guid.TryParse(ctx.User.FindFirst("guid")?.Value, out var userGuid)) return null;
+        try
+        {
+            return await localIds.GetUserAsync(userGuid);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "Failed to load the short address of user {UserGuid}.", userGuid);
+            return null;
+        }
     }
 
     private static string FormatTime(TimeSpan span)
