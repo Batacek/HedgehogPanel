@@ -34,6 +34,6 @@ The [README](README.md) describes each of these and its settings.
 
 ## What to keep in mind
 
-- **Back up the secrets with the database.** `data/` holds the panel's identity, the key that decrypts the daemon tokens and, when it is on, the password pepper. Without them the database alone does not let the panel work again, and anyone who has both can read the tokens.
+- **Back up the secrets with the database.** `data/` holds the panel's identity, the key that decrypts the daemon tokens and, when it is on, the password pepper. Without them the database alone does not let the panel work again, and anyone who has both can read the tokens. The keys that protect sessions are kept apart, in `keys/`, and should not be backed up: they would let anyone with a copy forge a session, and losing them only signs everyone out.
 - **Trusting a daemon key is a decision.** Take the fingerprint from the daemon's machine, never from an error message: an attacker between the panel and the daemon controls what the panel sees. Add only certificate authorities you control, because any of them can vouch for a daemon at an address it names.
 - **Development settings remove protection.** `Daemon__UseTls=false` sends tokens in plain text, and `Daemon__AllowInsecureConnections=true` accepts any daemon key. The panel logs a warning at startup for both.
