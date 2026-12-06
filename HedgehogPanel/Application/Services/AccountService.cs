@@ -15,11 +15,13 @@ public class AccountService : IAccountService
 
     private readonly IAccountRepository _accountRepository;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly ILocalIdRegistry _localIds;
 
-    public AccountService(IAccountRepository accountRepository, IPasswordHasher passwordHasher)
+    public AccountService(IAccountRepository accountRepository, IPasswordHasher passwordHasher, ILocalIdRegistry localIds)
     {
         _accountRepository = accountRepository;
         _passwordHasher = passwordHasher;
+        _localIds = localIds;
     }
 
     public async Task<Account?> AuthenticateAsync(string username, string password)
@@ -64,6 +66,7 @@ public class AccountService : IAccountService
         var account = new Account(Guid.NewGuid(), username, email, true, null, firstName, middleName, lastName);
         var success = await _accountRepository.CreateAsync(account, _passwordHasher.Hash(password));
         if (!success) throw new Exception("Failed to create account");
+        await GiveLocalIdAsync(account.Guid);
         return account;
     }
 
@@ -80,7 +83,26 @@ public class AccountService : IAccountService
     {
         var account = await _accountRepository.GetByUsernameAsync(username);
         if (account == null) return false;
-        return await _accountRepository.DeleteAsync(account.Guid);
+        var deleted = await _accountRepository.DeleteAsync(account.Guid);
+        // The database drops the account's short addresses with it.
+        if (deleted) _localIds.Invalidate();
+        return deleted;
+    }
+
+    /// <summary>
+    /// Gives a new account its short address. The account is kept even when this fails: it gets
+    /// one when the panel next starts.
+    /// </summary>
+    private async Task GiveLocalIdAsync(Guid accountGuid)
+    {
+        try
+        {
+            await _localIds.EnsureAsync(accountGuid);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "Could not give the new account {AccountGuid} its short address.", accountGuid);
+        }
     }
 
     public async Task<IReadOnlyList<Account>> ListAccountsAsync(int limit = 100, int offset = 0)
