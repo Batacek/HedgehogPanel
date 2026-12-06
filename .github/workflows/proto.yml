@@ -1,0 +1,63 @@
+# The panel and the daemon each keep a copy of hedgehog.proto, and the two must stay identical
+# byte for byte. This compares the copy here with the one on the daemon's master branch.
+#
+# - A pull request into master fails when they differ, unless it carries the protocol-change
+#   label: a deliberate change has to land in one repository first, so it is only a warning then.
+# - A pull request into another branch gets a warning.
+# - On master, weekly and when run by hand a difference fails: the copies have drifted apart.
+name: Protocol
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    # Weekly, to notice a change in the daemon's copy that was not made here.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: HedgehogPanel/proto
+          persist-credentials: false
+
+      # Only read and compared, never built or run.
+      - name: Fetch the daemon's copy
+        uses: actions/checkout@v4
+        with:
+          repository: Batacek/HedgehogDaemon
+          ref: master
+          path: other
+          sparse-checkout: proto
+          persist-credentials: false
+
+      # Values from the event reach the script as environment variables, never as script text.
+      - name: Compare
+        env:
+          OURS: HedgehogPanel/proto/hedgehog.proto
+          THEIRS: other/proto/hedgehog.proto
+          OTHER: the daemon's master branch
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          PROTOCOL_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'protocol-change') }}
+        run: |
+          if cmp -s "$THEIRS" "$OURS"; then
+            echo "hedgehog.proto matches $OTHER."
+            exit 0
+          fi
+          diff -u "$THEIRS" "$OURS" || true
+          if [ "$EVENT" = "pull_request" ] && { [ "$BASE" != "master" ] || [ "$PROTOCOL_CHANGE" = "true" ]; }; then
+            echo "::warning file=$OURS::hedgehog.proto differs from $OTHER. Make the same change there before this reaches master."
+            exit 0
+          fi
+          echo "::error file=$OURS::hedgehog.proto differs from $OTHER. Change both copies together; a pull request into master that changes the protocol on purpose can carry the protocol-change label."
+          exit 1
