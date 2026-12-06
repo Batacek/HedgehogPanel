@@ -15,7 +15,7 @@ const ServersPage = ({
     if (statusF !== "all" && s.status !== statusF) return false;
     if (!query) return true;
     const q = query.toLowerCase();
-    return s.name.toLowerCase().includes(q) || s.ip.toLowerCase().includes(q) || (s.description || "").toLowerCase().includes(q);
+    return s.name.toLowerCase().includes(q) || s.ip.toLowerCase().includes(q) || (s.description || "").toLowerCase().includes(q) || (s.localDn || "").includes(q) || (s.localId != null && String(s.localId) === q);
   });
   return /*#__PURE__*/React.createElement("div", {
     className: "page"
@@ -99,7 +99,11 @@ const ServersPage = ({
     icon: "server"
   }), filtered.length > 0 && view === "list" && /*#__PURE__*/React.createElement("table", {
     className: "table"
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Server"), /*#__PURE__*/React.createElement("th", null, t("mod.server.kind")), /*#__PURE__*/React.createElement("th", null, t("common.status")), /*#__PURE__*/React.createElement("th", null, "IP : port"), /*#__PURE__*/React.createElement("th", {
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Server"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 70
+    }
+  }, "ID"), /*#__PURE__*/React.createElement("th", null, t("mod.server.kind")), /*#__PURE__*/React.createElement("th", null, t("common.status")), /*#__PURE__*/React.createElement("th", null, "IP : port"), /*#__PURE__*/React.createElement("th", {
     style: {
       width: 110
     }
@@ -137,7 +141,10 @@ const ServersPage = ({
         fontSize: 11.5,
         color: "var(--text-mute)"
       }
-    }, s.description))), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement(KindPill, {
+    }, s.description))), /*#__PURE__*/React.createElement("td", {
+      className: "mono",
+      title: [s.address, s.dnsAddress].filter(Boolean).join("  ·  ")
+    }, s.localId != null ? s.localId : s.localDn || "—"), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement(KindPill, {
       kind: s.kind
     })), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement(StatusPill, {
       status: s.status
