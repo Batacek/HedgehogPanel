@@ -88,7 +88,7 @@ public class TrustedProxyEndpointTests : IClassFixture<TrustedProxyEndpointTests
             {
                 services.PostConfigure<ForwardedHeadersOptions>(options =>
                 {
-                    options.KnownNetworks.Clear();
+                    options.KnownIPNetworks.Clear();
                     options.KnownProxies.Clear();
                     options.KnownProxies.Add(IPAddress.Parse(Proxy));
                 });
