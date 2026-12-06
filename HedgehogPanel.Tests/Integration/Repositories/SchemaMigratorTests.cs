@@ -63,6 +63,10 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
 
         // The status a node with a replaced daemon key is stored with is allowed now.
         await ExecuteAsync("INSERT INTO nodes (name, ip_address, port, status) VALUES ('n', '10.0.0.1', 50051, 'KeyMismatch')");
+
+        // Short addresses.
+        foreach (var table in new[] { "user_local_ids", "server_local_ids", "service_local_ids", "local_id_cursors" })
+            Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{table}') IS NOT NULL"));
     }
 
     [Fact]
@@ -134,6 +138,11 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     /// <summary>The schema as it was before the panel recorded versions.</summary>
     private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync("""
         DROP TABLE schema_migrations;
+        DROP TABLE service_local_ids;
+        DROP TABLE server_local_ids;
+        DROP TABLE user_local_ids;
+        DROP TABLE local_id_cursors;
+        ALTER TABLE services DROP CONSTRAINT services_uuid_server_uniq;
         DROP TABLE daemon_certificate_authorities;
         ALTER TABLE nodes DROP COLUMN daemon_key_pin;
         ALTER TABLE nodes DROP CONSTRAINT nodes_status_check;
