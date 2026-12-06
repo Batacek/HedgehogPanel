@@ -13,12 +13,55 @@ namespace HedgehogPanel.Tests.Unit.Services;
 public class ServerServiceTests
 {
     private readonly Mock<IServerRepository> _mockRepo;
+    private readonly Mock<ILocalIdRegistry> _localIds = new();
     private readonly ServerService _service;
 
     public ServerServiceTests()
     {
         _mockRepo = new Mock<IServerRepository>();
-        _service = new ServerService(_mockRepo.Object);
+        _service = new ServerService(_mockRepo.Object, _localIds.Object);
+    }
+
+    [Fact]
+    public async Task AssignServerToUserAsync_NumbersTheServerForItsNewOwner()
+    {
+        var server = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        _mockRepo.Setup(r => r.AssignToUserAsync(server, user)).ReturnsAsync(true);
+
+        Assert.True(await _service.AssignServerToUserAsync(server, user));
+
+        _localIds.Verify(l => l.EnsureAsync(user), Times.Once);
+    }
+
+    [Fact]
+    public async Task AssignServerToUserAsync_WhenNothingWasAssigned_NumbersNothing()
+    {
+        _mockRepo.Setup(r => r.AssignToUserAsync(It.IsAny<Guid>(), It.IsAny<Guid>())).ReturnsAsync(false);
+
+        Assert.False(await _service.AssignServerToUserAsync(Guid.NewGuid(), Guid.NewGuid()));
+
+        _localIds.Verify(l => l.EnsureAsync(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AssignServerToUserAsync_WhenNumberingFails_KeepsTheAssignment()
+    {
+        _mockRepo.Setup(r => r.AssignToUserAsync(It.IsAny<Guid>(), It.IsAny<Guid>())).ReturnsAsync(true);
+        _localIds.Setup(l => l.EnsureAsync(It.IsAny<Guid>())).ThrowsAsync(new InvalidOperationException("database down"));
+
+        Assert.True(await _service.AssignServerToUserAsync(Guid.NewGuid(), Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task DeleteServerAsync_DropsTheShortAddressesKeptInMemory()
+    {
+        var server = Guid.NewGuid();
+        _mockRepo.Setup(r => r.DeleteAsync(server)).ReturnsAsync(true);
+
+        await _service.DeleteServerAsync(server);
+
+        _localIds.Verify(l => l.Invalidate(), Times.Once);
     }
 
     [Fact]
