@@ -72,6 +72,13 @@ public class DaemonConfig
     /// <summary>Wait before retry n is n times this, so retries back off linearly.</summary>
     public int RetryDelayMilliseconds { get; set; } = 200;
 
+    /// <summary>
+    /// Talk to daemons over TLS, pinning each daemon's key. Off only for daemons run with
+    /// <c>tls_mode = "disabled"</c> during development.
+    /// </summary>
+    public bool UseTls { get; set; } = true;
+
+    /// <summary>Accept any daemon key without checking it. For development only; logged as a warning.</summary>
     public bool AllowInsecureConnections { get; set; } = false;
 
     /// <summary>Whether the panel checks on its paired daemons in the background.</summary>
