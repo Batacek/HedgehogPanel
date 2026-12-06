@@ -93,15 +93,15 @@ public class AccountService : IAccountService
     /// Gives a new account its short address. The account is kept even when this fails: it gets
     /// one when the panel next starts.
     /// </summary>
-    private async Task GiveLocalIdAsync(Guid accountGuid)
+    private async Task GiveLocalIdAsync(Guid userGuid)
     {
         try
         {
-            await _localIds.EnsureAsync(accountGuid);
+            await _localIds.EnsureAsync(userGuid);
         }
         catch (Exception ex)
         {
-            Logger.Error(ex, "Could not give the new account {AccountGuid} its short address.", accountGuid);
+            Logger.Error(ex, "Could not give the new user {UserGuid} a short address.", userGuid);
         }
     }
 
