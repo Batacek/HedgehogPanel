@@ -30,7 +30,7 @@ Hedgehog Panel consists of two main components:
 `compose.yaml` runs the panel and PostgreSQL. The panel listens on `127.0.0.1` only, for a reverse proxy on the same machine.
 
 1. `cp .env.example .env` and fill it in: passwords (for example `openssl rand -base64 32`) and `ALLOWED_HOSTS`, the host name people will use.
-2. `docker compose up -d --build`
+2. `docker compose up -d --build`. The `migrate` service brings the database schema up to date first, then the panel starts.
 3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
 
 Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on.
@@ -74,6 +74,14 @@ A database created before this has only one role, the superuser, and the panel k
      -v app_user=hedgehog_app -v app_password='<new password>' -f /deploy/app-role.sql
    ```
 3. In `.env`, set `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` to the old `DB_USER` and `DB_PASSWORD`, and `DB_USER` and `DB_PASSWORD` to the new role. Then `docker compose up -d`.
+
+### Schema changes
+
+A new version of the panel may change the database schema. The panel records the schema's version in `schema_migrations` and applies what is missing:
+
+- With `compose.yaml`, the `migrate` service does it as `DB_ADMIN_USER` before the panel starts, because the panel's own role may not change the schema.
+- Without Docker, run `dotnet HedgehogPanel.dll migrate` before starting the new version. It connects as `DB_MIGRATION_USER` / `DB_MIGRATION_PASSWORD` when they are set, otherwise as the panel's role.
+- A panel whose role may change the schema, such as a database that still has only the superuser, applies the changes itself at startup. Otherwise it refuses to start and says to run the migration.
 
 Group names are unique in databases created from the current `create.sql`; the panel checks it either way. To add the constraint to an older database, once it has no duplicate names: `ALTER TABLE groups ADD CONSTRAINT groups_name_key UNIQUE (name);`
 
@@ -150,9 +158,9 @@ The panel hashes passwords itself with bcrypt; the database only ever sees the h
 
 A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
 
-1. **Start the daemon.** A daemon that has no panel paired yet prints a one-time code at startup (`Pairing code: XXXX-XXXX`) and writes it to `./data/pairing-code`. To get a new code, run `hedgehog-daemon pair` in the daemon's directory; any earlier code stops working. A code is valid for 15 minutes and can be used once.
+1. **Start the daemon.** A daemon that has no panel paired yet prints a one-time code at startup (`Pairing code: K7QM-3XRA-5FQ2`) and writes it to `./data/pairing-code`. To get a new code, run `hedgehog-daemon pair` in the daemon's directory; any earlier code stops working. A code is valid for 15 minutes and can be used once.
 2. **Add the node.** Choose *Add node* and enter a name, the address of the machine and the daemon's port (50051 by default).
-3. **Pair it.** The pairing dialog opens right after, or use *Pair* on the node. Enter the code; case and the dash do not matter. The panel checks the daemon's protocol version first, and a daemon it cannot work with is refused before the code is spent.
+3. **Pair it.** The pairing dialog opens right after, or use *Pair* on the node. Enter the whole code, all three parts; case and the dashes do not matter. The panel checks the daemon's TLS key against the third part, and its protocol version, before it sends the code. It sends only the first two parts and pins the key to the node (see [TLS and the daemon's key](#tls-and-the-daemons-key)).
 4. **Check on it.** *Ping* asks the daemon for a handshake, and the node's details show its versions, when it was last seen and the load of its host (CPU, memory, processes, uptime).
 
 Paired nodes are also checked in the background, every 30 seconds by default, so their status stays current.
@@ -165,9 +173,21 @@ Paired nodes are also checked in the background, every 30 seconds by default, so
 | Online | The daemon answered the last check and its protocol works with this panel. |
 | Offline | The daemon could not be reached, did not answer in time, or the node's address is unusable. The error is shown. |
 | Incompatible | The daemon answered, but its protocol version cannot work with this panel. Pairing and reading the load are blocked until the daemon is updated. |
+| Key changed | The daemon presented a different TLS key from the one pinned for the node. The panel sends it nothing until you trust the new key. |
 | Unknown | The daemon failed in some other way, for example it rejected the panel's token. The error is shown. |
 
 A daemon on a different minor protocol version works with limited features, and one on a pre-release protocol gets a warning. Both are marked on the node.
+
+### TLS and the daemon's key
+
+The panel talks to daemons over TLS 1.3 only, with AES-256-GCM or ChaCha20-Poly1305. The key exchange is the hybrid post-quantum `X25519MLKEM768` where the panel's OpenSSL supports it (3.5 or newer, as in the Docker image), and `X25519` otherwise. [SECURITY.md](SECURITY.md) explains what is post-quantum and what is not yet.
+
+A daemon brings its own self-signed certificate, so no certificate authority is involved. Instead, the panel pins the daemon's key: the SHA-256 of its public key, shown as `SHA256:…` in the node's details, the same way the daemon prints it.
+
+- **Pairing.** The third part of the pairing code is an HMAC of the daemon's key, keyed with the first two parts. The panel checks the key it sees against it before it sends anything. Someone between the panel and the daemon does not know the first two parts, so they cannot make a check that matches their own key. A mismatch is refused, and the code is not sent.
+- **Nodes paired before TLS.** The panel pins the key it meets at the first TLS connection and logs a warning. Compare the fingerprint in the node's details with the one the daemon prints at startup.
+- **A changed key.** A daemon that presents another key gets the status *Key changed*, and the panel sends it nothing, not even its token. If the change is expected, for example after `hedgehog-daemon rotate-certificate`, choose *Trust new key*. Then paste the fingerprint the daemon prints, or upload its certificate (`tls-cert.pem`, never the key). The panel connects and pins the key only if the daemon presents exactly that key. Take the fingerprint from the daemon's machine, not from the error message.
+- **Your own certificate authority.** Under *Panel settings → Daemon certificate authorities*, admins can add the certificates of authorities they issue daemon certificates from. A daemon certificate one of them issued for the node's address (as an IP address or DNS name in the certificate) is accepted in place of the pinned key, and the panel pins the new key. Anyone who controls such an authority can vouch for any daemon at an address it names, so add only your own.
 
 ### Configuration
 
@@ -178,7 +198,8 @@ The `Daemon` section of `appsettings.json`, or environment variables written as 
 | `RequestTimeoutSeconds` | `10` | Deadline of every call to a daemon |
 | `RetryCount` | `3` | Retries of a call that failed as unavailable or timed out; pairing is never retried |
 | `RetryDelayMilliseconds` | `200` | Wait before the first retry; each further retry waits longer |
-| `AllowInsecureConnections` | `false` | Skip certificate validation. Only relevant once daemons offer TLS |
+| `UseTls` | `true` | TLS to daemons. Switch it off only for development, against a daemon with `tls_mode = "disabled"`; pairing codes then have two parts |
+| `AllowInsecureConnections` | `false` | Accept any daemon key. For development only: it removes the protection TLS gives |
 | `PollingEnabled` | `true` | Switches the background checks off |
 | `PollIntervalSeconds` | `30` | Pause between rounds of checks |
 | `PollMaxParallelism` | `8` | How many daemons are checked at once |
@@ -197,5 +218,5 @@ Back the key up with the panel identity. A panel that finds encrypted tokens but
 
 ### Known limitations
 
-- **No TLS.** The connection between panel and daemon is plain HTTP/2, so use it only on a network you trust, such as a private network or a VPN.
+- **The daemon's certificate is not post-quantum.** It is signed with ECDSA P-256; see [SECURITY.md](SECURITY.md).
 - Nodes cannot be edited or deleted from the page yet, only through the API.
