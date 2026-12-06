@@ -138,6 +138,18 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
+### Request limits
+
+Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in and the first-run setup have stricter limits of their own.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__RateLimit__Enabled` | `true` | Switches the two limits below off; each address may then make 10,000 requests per minute of each kind |
+| `Security__RateLimit__RequestsPerMinute` | `120` | Requests per minute from one address, except for static files |
+| `Security__RateLimit__StaticFilesPerMinute` | `600` | Requests per minute from one address for static files |
+
+Behind a reverse proxy, the limits see each client's own address only if the proxy is trusted (see [Running behind a reverse proxy](#running-behind-a-reverse-proxy)).
+
 ---
 ## Passwords
 
