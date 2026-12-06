@@ -253,6 +253,9 @@ public static class HedgehogStartupExtensions
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
         logger.Information("Setting up authentication and authorization...");
+        // The keys that protect the session cookie and the antiforgery tokens outlive the process.
+        builder.Services.AddPersistentDataProtection();
+
         // Sessions live only in an HttpOnly cookie. There are no bearer tokens, so there is no
         // signing secret that could leak and let someone mint a session.
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
