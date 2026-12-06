@@ -15,3 +15,10 @@ riderModule.iml
 
 # Log files written by the panel
 logs/
+
+# Secrets and state the panel writes when run without Docker: the secret key, the setup code,
+# the optional password pepper, and the keys that protect sessions
+/data/
+/keys/
+/HedgehogPanel/data/
+/HedgehogPanel/keys/
