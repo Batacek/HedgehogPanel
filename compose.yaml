@@ -30,12 +30,33 @@ services:
       timeout: 5s
       retries: 10
 
+  # Brings the database schema up to date, then exits. It connects as the database's
+  # administrator, because the panel's own role may not change the schema.
+  migrate:
+    build: .
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSL_MODE: ${DB_SSL_MODE:-}
+      DB_MIGRATION_USER: ${DB_ADMIN_USER:-postgres}
+      DB_MIGRATION_PASSWORD: ${DB_ADMIN_PASSWORD:-}
+
   panel:
     build: .
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       DB_HOST: db
       DB_PORT: "5432"
