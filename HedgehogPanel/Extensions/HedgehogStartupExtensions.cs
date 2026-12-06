@@ -179,6 +179,11 @@ public static class HedgehogStartupExtensions
 
         logger.Information("Database services and repositories registered.");
 
+        // The panel's web root, shared by the request limit and the static file middleware so both
+        // agree on which files exist.
+        var webRoot = new PanelWebRoot(new PhysicalFileProvider(Path.Combine(builder.Environment.ContentRootPath, "Web", "wwwroot")));
+        builder.Services.AddSingleton(webRoot);
+
         // Rate Limiting configuration
         builder.Services.AddRateLimiter(options =>
         {
@@ -207,18 +212,7 @@ public static class HedgehogStartupExtensions
                 await context.HttpContext.Response.WriteAsync(payload, token);
             };
 
-            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
-            {
-                var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                return RateLimitPartition.GetSlidingWindowLimiter($"global:{ip}", _ => new SlidingWindowRateLimiterOptions
-                {
-                    PermitLimit = config.Security.RateLimit.Enabled ? config.Security.RateLimit.RequestsPerMinute : 1000,
-                    Window = TimeSpan.FromMinutes(1),
-                    SegmentsPerWindow = 4,
-                    QueueLimit = 0,
-                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
-                });
-            });
+            options.GlobalLimiter = RequestRateLimits.Create(config.Security.RateLimit, webRoot.Files);
 
             options.AddPolicy("LoginRateLimit", httpContext =>
             {
@@ -492,8 +486,8 @@ public static class HedgehogStartupExtensions
 
         app.UseStaticFiles(new StaticFileOptions
         {
-            FileProvider = new PhysicalFileProvider(Path.Combine(app.Environment.ContentRootPath, "Web", "wwwroot")),
-            RequestPath = "/html"
+            FileProvider = app.Services.GetRequiredService<PanelWebRoot>().Files,
+            RequestPath = RequestRateLimits.StaticFilesPath
         });
 
         app.UseAuthorization();
