@@ -5,6 +5,7 @@
 # Secrets and machine-local state: never bake them into an image
 **/.env
 **/data/
+**/keys/
 **/logs/
 
 # Not needed to build or run the panel
