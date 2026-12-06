@@ -239,7 +239,10 @@ public class DatabaseConfig
                 Port = Port,
                 Username = Username,
                 Password = Password,
-                Database = Name
+                Database = Name,
+                // The panel signs in with a password. Trying GSS encryption first only fails, noisily,
+                // on Alpine, which has no Kerberos library.
+                GssEncryptionMode = Npgsql.GssEncryptionMode.Disable
             };
 
             if (!string.IsNullOrWhiteSpace(SslMode))
