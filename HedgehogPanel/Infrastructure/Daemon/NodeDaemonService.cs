@@ -1,6 +1,8 @@
 using System;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
@@ -24,30 +26,35 @@ public class NodeDaemonService : INodeDaemonService
     private readonly IDaemonGrpcClientFactory _clientFactory;
     private readonly IPanelIdentityProvider _identity;
     private readonly DaemonConfig _config;
+    private readonly IDaemonCertificateAuthorities? _authorities;
 
-    public NodeDaemonService(IDaemonGrpcClientFactory clientFactory, IPanelIdentityProvider identity, HedgehogConfig config)
+    public NodeDaemonService(IDaemonGrpcClientFactory clientFactory, IPanelIdentityProvider identity, HedgehogConfig config,
+        IDaemonCertificateAuthorities? authorities = null)
     {
         _clientFactory = clientFactory;
         _identity = identity;
         _config = config.Daemon;
+        _authorities = authorities;
     }
 
     /// <summary>
-    /// The daemon endpoint for a node. Plain HTTP/2 for now: the daemon has no TLS yet, so the
-    /// connection is unencrypted and only safe on a trusted network. Change the scheme when
-    /// daemon TLS lands.
+    /// The daemon endpoint for a node: HTTPS with TLS, plain HTTP/2 only when TLS is switched
+    /// off for development.
     /// </summary>
-    public static string AddressOf(Node node)
+    public static string AddressOf(Node node, bool tls = false)
     {
         var host = IPAddress.TryParse(node.IpAddress, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6
             ? $"[{node.IpAddress}]"
             : node.IpAddress;
-        return $"http://{host}:{node.Port}";
+        return $"{(tls ? "https" : "http")}://{host}:{node.Port}";
     }
 
-    public Task<DaemonProbe> ProbeAsync(Node node, CancellationToken cancellationToken = default)
+    private string Address(Node node) => AddressOf(node, _config.UseTls);
+
+    public async Task<DaemonProbe> ProbeAsync(Node node, PairingKeyCheck? keyCheck = null, CancellationToken cancellationToken = default)
     {
-        return CallAsync(node, retry: true, cancellationToken, async (client, deadline, ct) =>
+        var tls = await PolicyAsync(node, keyCheck);
+        return await CallAsync(node, tls, retry: true, cancellationToken, async (client, deadline, ct) =>
         {
             var response = await client.PublicHealthCheckAsync(deadline, ct);
             return new DaemonProbe(
@@ -57,13 +64,16 @@ public class NodeDaemonService : INodeDaemonService
         });
     }
 
-    public async Task<DaemonPairing> RegisterAsync(Node node, string oneTimeCode, CancellationToken cancellationToken = default)
+    public async Task<DaemonPairing> RegisterAsync(Node node, string oneTimeCode, PairingKeyCheck? keyCheck = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oneTimeCode);
 
+        // Over TLS the code goes out only once the daemon's key has matched the code's key check.
+        var tls = await PolicyAsync(node, keyCheck);
+
         // Never retried: if the daemon accepted the code but its answer was lost, a retry would
         // present a spent code and fail, leaving a token issued that this panel never learned.
-        var response = await CallAsync(node, retry: false, cancellationToken, (client, deadline, ct) =>
+        var response = await CallAsync(node, tls, retry: false, cancellationToken, (client, deadline, ct) =>
             client.RegisterPanelAsync(oneTimeCode, _identity.PanelUuid, PanelDisplayName, deadline, ct));
 
         switch (response.ErrorCode)
@@ -72,34 +82,35 @@ public class NodeDaemonService : INodeDaemonService
                 break;
             case ErrorCode.ErrorInvalidOneTimeCode:
                 throw new DaemonException(DaemonFailure.InvalidOneTimeCode,
-                    $"Daemon at {AddressOf(node)} rejected the pairing code as wrong, expired or already used.");
+                    $"Daemon at {Address(node)} rejected the pairing code as wrong, expired or already used.");
             case ErrorCode.ErrorAlreadyRegistered:
                 throw new DaemonException(DaemonFailure.AlreadyRegistered,
-                    $"Daemon at {AddressOf(node)} says this panel is already registered.");
+                    $"Daemon at {Address(node)} says this panel is already registered.");
             default:
                 throw new DaemonException(DaemonFailure.Unexpected,
-                    $"Daemon at {AddressOf(node)} answered the pairing with unknown error code {response.ErrorCode}.");
+                    $"Daemon at {Address(node)} answered the pairing with unknown error code {response.ErrorCode}.");
         }
 
         if (string.IsNullOrWhiteSpace(response.Token) || !Guid.TryParse(response.DaemonUuid, out var daemonUuid))
         {
             throw new DaemonException(DaemonFailure.Unexpected,
-                $"Daemon at {AddressOf(node)} accepted the pairing but returned no usable token or identity.");
+                $"Daemon at {Address(node)} accepted the pairing but returned no usable token or identity.");
         }
 
-        return new DaemonPairing(daemonUuid, response.Token);
+        return new DaemonPairing(daemonUuid, response.Token, tls?.SeenKey);
     }
 
     public async Task<DaemonHandshake> HandshakeAsync(Node node, CancellationToken cancellationToken = default)
     {
         var token = RequireToken(node);
-        var response = await CallAsync(node, retry: true, cancellationToken, (client, deadline, ct) =>
+        var tls = await PolicyAsync(node, keyCheck: null);
+        var response = await CallAsync(node, tls, retry: true, cancellationToken, (client, deadline, ct) =>
             client.HandshakeAsync(_identity.PanelUuid, token, deadline, ct));
 
         if (response.ErrorCode != ErrorCode.ErrorNone || !Guid.TryParse(response.DaemonUuid, out var daemonUuid))
         {
             throw new DaemonException(DaemonFailure.Unexpected,
-                $"Daemon at {AddressOf(node)} answered the handshake without a usable identity.");
+                $"Daemon at {Address(node)} answered the handshake without a usable identity.");
         }
 
         EnsureSameDaemon(node, daemonUuid);
@@ -108,13 +119,16 @@ public class NodeDaemonService : INodeDaemonService
             daemonUuid,
             response.DaemonVersion,
             response.ProtocolVersion,
-            DaemonProtocol.Evaluate(response.ProtocolVersion));
+            DaemonProtocol.Evaluate(response.ProtocolVersion),
+            tls?.SeenKey,
+            tls?.Trust);
     }
 
     public async Task<DaemonHealth> GetHealthAsync(Node node, CancellationToken cancellationToken = default)
     {
         var token = RequireToken(node);
-        var response = await CallAsync(node, retry: true, cancellationToken, (client, deadline, ct) =>
+        var tls = await PolicyAsync(node, keyCheck: null);
+        var response = await CallAsync(node, tls, retry: true, cancellationToken, (client, deadline, ct) =>
             client.GetDetailedHealthAsync(_identity.PanelUuid, token, deadline, ct));
 
         if (Guid.TryParse(response.DaemonUuid, out var daemonUuid))
@@ -136,18 +150,19 @@ public class NodeDaemonService : INodeDaemonService
     /// </summary>
     private async Task<T> CallAsync<T>(
         Node node,
+        DaemonTlsPolicy? tls,
         bool retry,
         CancellationToken cancellationToken,
         Func<IDaemonGrpcClient, DateTime, CancellationToken, Task<T>> call)
     {
-        var address = AddressOf(node);
+        var address = Address(node);
         var attempts = retry ? 1 + Math.Max(0, _config.RetryCount) : 1;
 
         for (var attempt = 1; ; attempt++)
         {
             RpcException? failure = null;
 
-            await using (var client = CreateClient(address))
+            await using (var client = CreateClient(address, tls))
             {
                 try
                 {
@@ -164,6 +179,20 @@ public class NodeDaemonService : INodeDaemonService
                 }
             }
 
+            // A refused key is not transient: trying again would only meet the same key.
+            if (tls?.Trust == DaemonKeyTrust.Refused)
+            {
+                throw KeyRefused(node, tls, address, failure);
+            }
+
+            // Nor is a daemon that cannot do TLS 1.3, which would otherwise surface as an unexplained internal error.
+            if (tls != null && IsTlsFailure(failure))
+            {
+                throw new DaemonException(DaemonFailure.Unreachable,
+                    $"Could not set up a TLS 1.3 connection with the daemon at {address}: {failure.Status.Detail} The daemon may " +
+                    "have TLS switched off, be a version without TLS, or not be a Hedgehog daemon at all.", failure);
+            }
+
             if (attempt >= attempts || !IsTransient(failure.StatusCode))
             {
                 throw Translate(failure, address);
@@ -175,16 +204,67 @@ public class NodeDaemonService : INodeDaemonService
         }
     }
 
-    private IDaemonGrpcClient CreateClient(string address)
+    /// <summary>
+    /// How to judge the daemon's key on this call, or null without TLS. With a key check the call
+    /// belongs to a pairing, and the key has to match the check; otherwise the pinned key decides,
+    /// a node paired before TLS trusts its first key, and a trusted authority may vouch for a new one.
+    /// </summary>
+    private async Task<DaemonTlsPolicy?> PolicyAsync(Node node, PairingKeyCheck? keyCheck)
+    {
+        if (!_config.UseTls) return null;
+
+        var pairing = keyCheck != null;
+        return new DaemonTlsPolicy
+        {
+            PinnedKey = pairing ? null : node.DaemonKeyPin,
+            KeyCheck = keyCheck,
+            TrustOnFirstUse = !pairing && node.IsPaired && node.DaemonKeyPin == null,
+            Authorities = _authorities == null ? [] : await _authorities.CertificatesAsync(),
+            Host = node.IpAddress,
+            AcceptAnyKey = _config.AllowInsecureConnections
+        };
+    }
+
+    private static DaemonException KeyRefused(Node node, DaemonTlsPolicy tls, string address, RpcException failure)
+    {
+        var seen = tls.SeenKey == null ? "a key" : $"the key {DaemonKeys.Fingerprint(tls.SeenKey)}";
+        if (tls.KeyCheck != null)
+        {
+            return new DaemonException(DaemonFailure.KeyCheckMismatch,
+                $"The daemon at {address} presented {seen}, which does not match the end of the pairing code ({tls.KeyCheck.Check}). " +
+                "Check that the whole code was typed correctly. If it was, someone between the panel and the daemon may be " +
+                "posing as the daemon; the code was not sent.", failure);
+        }
+
+        var pinned = tls.PinnedKey == null ? "no key" : DaemonKeys.Fingerprint(tls.PinnedKey);
+        return new DaemonException(DaemonFailure.KeyMismatch,
+            $"The daemon at {address} presented {seen}, but {pinned} is trusted for node '{node.Name}'. If the daemon's " +
+            "certificate was replaced, compare the new fingerprint with the one the daemon prints and trust the new key; " +
+            "otherwise someone may be posing as the daemon.", failure);
+    }
+
+    private IDaemonGrpcClient CreateClient(string address, DaemonTlsPolicy? tls)
     {
         try
         {
-            return _clientFactory.CreateClient(address);
+            return _clientFactory.CreateClient(address, tls);
         }
         catch (Exception ex) when (ex is UriFormatException or ArgumentException or InvalidOperationException)
         {
             throw new DaemonException(DaemonFailure.InvalidAddress, $"'{address}' is not a usable daemon address.", ex);
         }
+    }
+
+    /// <summary>Whether the call failed while setting up TLS, before any request was sent.</summary>
+    private static bool IsTlsFailure(RpcException ex)
+    {
+        for (var e = ex.Status.DebugException; e != null; e = e.InnerException)
+        {
+            if (e is AuthenticationException or HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsTransient(StatusCode status) =>
@@ -221,7 +301,7 @@ public class NodeDaemonService : INodeDaemonService
         if (node.DaemonUuid is { } expected && expected != answered)
         {
             throw new DaemonException(DaemonFailure.IdentityMismatch,
-                $"Node '{node.Name}' was paired with daemon {expected}, but daemon {answered} answered at {AddressOf(node)}.");
+                $"Node '{node.Name}' was paired with daemon {expected}, but daemon {answered} answered at {node.IpAddress}:{node.Port}.");
         }
     }
 }
