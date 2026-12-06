@@ -40,10 +40,10 @@ const failureMessage = (t, result) => {
 /* A daemon that rejects the panel's token, or lets it do a handshake only, has to be paired again. */
 const needsRepair = failure => failure === "Unauthenticated" || failure === "PermissionDenied";
 
-/* ABCD-EFGH: capitals only, the dash is put in, so lower case and a missing dash both work. */
+/* ABCD-EFGH-JKMN: capitals only, the dashes are put in, so lower case and missing dashes both work. */
 const formatCode = raw => {
   const s = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
-  return s.length > 4 ? s.slice(0, 4) + "-" + s.slice(4) : s;
+  return (s.match(/.{1,4}/g) || []).join("-");
 };
 const fmtLastSeen = ms => ms == null ? "—" : fmtAgo(ms) + " ago";
 const fmtBytes = n => {
@@ -122,6 +122,44 @@ const RepairNote = ({
   }, t(restricted ? "node.restricted.title" : "node.rejected.title")), t(restricted ? "node.restricted.b" : "node.rejected.b")));
 };
 
+/* The daemon presented another TLS key than the one the panel pinned for the node. */
+const KeyMismatchNote = ({
+  admin,
+  onTrust
+}) => {
+  const t = useT();
+  return el("div", {
+    className: "note danger",
+    style: {
+      display: "flex",
+      gap: 10,
+      alignItems: "flex-start"
+    }
+  }, el(Icon, {
+    name: "lock",
+    size: 16
+  }), el("div", {
+    style: {
+      flex: 1
+    }
+  }, el("strong", {
+    style: {
+      display: "block",
+      marginBottom: 2
+    }
+  }, t("node.keymismatch.title")), t("node.keymismatch.b"), admin && el("div", {
+    style: {
+      marginTop: 8
+    }
+  }, el("button", {
+    className: "btn sm",
+    onClick: onTrust
+  }, el(Icon, {
+    name: "key",
+    size: 13
+  }), t("node.action.trust_key")))));
+};
+
 /* ───────────────────────────── page ───────────────────────────── */
 
 const NodesPage = ({
@@ -133,6 +171,7 @@ const NodesPage = ({
   const [addOpen, setAddOpen] = React.useState(false);
   const [pairTarget, setPairTarget] = React.useState(null);
   const [detailId, setDetailId] = React.useState(null);
+  const [trustTarget, setTrustTarget] = React.useState(null);
   const [pinging, setPinging] = React.useState(null);
   const [note, setNote] = React.useState(null);
   const flash = (tone, text) => {
@@ -154,8 +193,20 @@ const NodesPage = ({
     id: node.uuid,
     name: node.name
   });
+  const openTrust = node => setTrustTarget({
+    id: node.uuid,
+    name: node.name,
+    keyFingerprint: node.keyFingerprint
+  });
   const actionsFor = n => {
     if (!admin) return null;
+    if (n.status === "keymismatch") return el(React.Fragment, null, el("button", {
+      className: "btn sm",
+      onClick: () => openTrust(n)
+    }, el(Icon, {
+      name: "key",
+      size: 13
+    }), t("node.action.trust_key")), " ");
     return el(React.Fragment, null, n.paired ? el("button", {
       className: "btn sm",
       onClick: () => ping(n),
@@ -301,6 +352,14 @@ const NodesPage = ({
       await callNode("/" + encodeURIComponent(id) + "/ping", "POST");
       onRefresh?.();
     }
+  }), el(TrustKeyModal, {
+    target: trustTarget,
+    onClose: () => setTrustTarget(null),
+    onTrusted: name => {
+      setTrustTarget(null);
+      flash("success", name + ": " + t("node.trust.success"));
+      onRefresh?.();
+    }
   }), el(NodeDetailModal, {
     id: detailId,
     admin: admin,
@@ -308,6 +367,10 @@ const NodesPage = ({
     onPair: node => {
       setDetailId(null);
       openPair(node);
+    },
+    onTrust: node => {
+      setDetailId(null);
+      openTrust(node);
     },
     onPing: ping,
     pinging: pinging
@@ -484,7 +547,7 @@ const PairNodeModal = ({
     className: "input mono",
     value: code,
     onChange: e => setCode(formatCode(e.target.value)),
-    placeholder: "ABCD-EFGH",
+    placeholder: "ABCD-EFGH-JKMN",
     autoFocus: true,
     autoComplete: "off",
     spellCheck: false,
@@ -498,6 +561,156 @@ const PairNodeModal = ({
   }, error), needsRepair(failure) && el(RepairNote, {
     failure: failure
   })));
+};
+
+/* ─────────────────────────── trusting a key ─────────────────────────── */
+
+/* A certificate file is read in the browser and sent as PEM; anything with a private key is refused. */
+const readCertificateFile = file => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ""));
+  reader.onerror = () => reject(reader.error);
+  reader.readAsText(file);
+});
+
+/* Trust another key for a paired node: by the fingerprint the daemon prints, or by its certificate. */
+const TrustKeyModal = ({
+  target,
+  onClose,
+  onTrusted
+}) => {
+  const t = useT();
+  const open = target != null;
+  const [mode, setMode] = React.useState("fingerprint");
+  const [fingerprint, setFingerprint] = React.useState("");
+  const [certificate, setCertificate] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  React.useEffect(() => {
+    if (open) {
+      setMode("fingerprint");
+      setFingerprint("");
+      setCertificate(null);
+      setError(null);
+    }
+  }, [target && target.id]);
+  const pickFile = async e => {
+    const file = e.target.files && e.target.files[0];
+    setError(null);
+    if (!file) {
+      setCertificate(null);
+      return;
+    }
+    try {
+      const text = await readCertificateFile(file);
+      if (text.includes("PRIVATE KEY")) {
+        setCertificate(null);
+        setError(t("node.trust.private_key"));
+        return;
+      }
+      setCertificate({
+        name: file.name,
+        pem: text
+      });
+    } catch (err) {
+      setCertificate(null);
+      setError(t("node.trust.unreadable"));
+    }
+  };
+  const submit = async e => {
+    e.preventDefault();
+    if (busy || !target) return;
+    const body = mode === "fingerprint" ? {
+      fingerprint: fingerprint.trim()
+    } : {
+      certificate: certificate && certificate.pem
+    };
+    if (mode === "fingerprint" ? !body.fingerprint : !body.certificate) {
+      setError(t(mode === "fingerprint" ? "node.trust.fingerprint_required" : "node.trust.certificate_required"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await callNode("/" + encodeURIComponent(target.id) + "/trust-key", "POST", body);
+    setBusy(false);
+    if (res.ok) {
+      onTrusted(target.name);
+      return;
+    }
+    /* A validation error says exactly what is wrong with the input; daemon failures get the usual texts. */
+    setError(res.failure ? failureMessage(t, res) : res.error || t("node.failure.generic"));
+  };
+  const tab = (key, label) => el("button", {
+    type: "button",
+    className: mode === key ? "on" : "",
+    onClick: () => {
+      setMode(key);
+      setError(null);
+    }
+  }, label);
+  return el(Modal, {
+    open: open,
+    onClose: onClose,
+    title: t("node.trust.title") + (target ? ": " + target.name : ""),
+    lede: t("node.trust.lede"),
+    size: "md",
+    footer: el(React.Fragment, null, el("button", {
+      className: "btn",
+      type: "button",
+      onClick: onClose
+    }, t("btn.cancel")), el("button", {
+      className: "btn primary",
+      type: "submit",
+      form: "hh-trust-form",
+      disabled: busy
+    }, t("node.trust.submit")))
+  }, el("form", {
+    id: "hh-trust-form",
+    onSubmit: submit,
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      gap: 12
+    }
+  }, target && target.keyFingerprint && el("div", {
+    className: "field"
+  }, el("label", null, t("node.trust.current")), el("span", {
+    className: "mono",
+    style: {
+      fontSize: 12.5,
+      wordBreak: "break-all"
+    }
+  }, target.keyFingerprint)), el("div", {
+    className: "lang-seg"
+  }, tab("fingerprint", t("node.trust.by_fingerprint")), tab("certificate", t("node.trust.by_certificate"))), mode === "fingerprint" ? el("div", {
+    className: "field"
+  }, el("label", null, t("node.trust.fingerprint")), el("input", {
+    className: "input mono",
+    value: fingerprint,
+    onChange: e => {
+      setFingerprint(e.target.value);
+      setError(null);
+    },
+    placeholder: "SHA256:…",
+    autoFocus: true,
+    autoComplete: "off",
+    spellCheck: false
+  }), el("span", {
+    className: "help"
+  }, t("node.trust.fingerprint.h"))) : el("div", {
+    className: "field"
+  }, el("label", null, t("node.trust.certificate")), el("input", {
+    className: "input",
+    type: "file",
+    accept: ".pem,.crt,.cer,application/x-pem-file",
+    onChange: pickFile
+  }), el("span", {
+    className: "help"
+  }, certificate ? certificate.name : t("node.trust.certificate.h"))), el("div", {
+    className: "note warn"
+  }, t("node.trust.warning")), error && el("div", {
+    className: "note danger"
+  }, error)));
 };
 
 /* ───────────────────────────── details ───────────────────────────── */
@@ -653,6 +866,7 @@ const NodeDetailModal = ({
   admin,
   onClose,
   onPair,
+  onTrust,
   onPing,
   pinging
 }) => {
@@ -670,6 +884,10 @@ const NodeDetailModal = ({
   const notes = [el(CompatNote, {
     key: "compat",
     compat: node.compatibility
+  }), node.status === "keymismatch" && el(KeyMismatchNote, {
+    key: "keymismatch",
+    admin: admin,
+    onTrust: () => onTrust(node)
   }), needsRepair(healthFailure) && el(RepairNote, {
     key: "repair",
     failure: healthFailure
@@ -684,7 +902,13 @@ const NodeDetailModal = ({
     title: node.name,
     lede: node.description || undefined,
     size: "lg",
-    footer: el(React.Fragment, null, admin && node.paired && el("button", {
+    footer: el(React.Fragment, null, admin && node.paired && node.keyFingerprint && node.status !== "keymismatch" && el("button", {
+      className: "btn",
+      onClick: () => onTrust(node)
+    }, el(Icon, {
+      name: "key",
+      size: 14
+    }), t("node.action.trust_other_key")), admin && node.paired && el("button", {
       className: "btn",
       onClick: () => onPing(node),
       disabled: pinging != null
@@ -734,6 +958,13 @@ const NodeDetailModal = ({
   }, node.daemonUuid ? el("span", {
     className: "mono"
   }, node.daemonUuid) : dash), el(DetailRow, {
+    label: t("node.detail.key")
+  }, node.keyFingerprint ? el("span", {
+    className: "mono",
+    style: {
+      wordBreak: "break-all"
+    }
+  }, node.keyFingerprint) : node.paired ? t("node.detail.key_none") : dash), el(DetailRow, {
     label: t("node.detail.last_seen")
   }, node.lastSeen == null ? t("node.detail.never") : fmtAgo(node.lastSeen) + " ago (" + fmtAbs(node.lastSeen) + ")"), el(DetailRow, {
     label: t("node.detail.last_error")
