@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using HedgehogPanel.Infrastructure.Persistence.PostgreSQL;
 using Npgsql;
 using Xunit;
 
@@ -68,6 +69,9 @@ public class PostgreSqlFixture : IAsyncLifetime
         {
             await ApplySchemaAsync();
         }
+
+        // A test database kept from an earlier run may predate the latest schema.
+        await new SchemaMigrator(ConnectionString).MigrateAsync();
     }
 
     public Task DisposeAsync()
@@ -95,7 +99,7 @@ public class PostgreSqlFixture : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    private static string FindProjectRoot()
+    internal static string FindProjectRoot()
     {
         var directory = Directory.GetCurrentDirectory();
         
@@ -119,7 +123,8 @@ public class PostgreSqlFixture : IAsyncLifetime
         var tables = new[]
         {
             "service_owners", "server_owners", "services", "servers", 
-            "nodes", "user_groups", "groups", "users", "user_security_events"
+            "nodes", "user_groups", "groups", "users", "user_security_events",
+            "daemon_certificate_authorities"
         };
 
         foreach (var table in tables)
