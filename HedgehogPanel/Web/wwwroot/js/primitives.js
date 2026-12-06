@@ -48,6 +48,10 @@ const StatusPill = ({
       tone: "warn",
       label: "Incompatible"
     },
+    keymismatch: {
+      tone: "danger",
+      label: "Key changed"
+    },
     unknown: {
       tone: "default",
       label: "Unknown"
