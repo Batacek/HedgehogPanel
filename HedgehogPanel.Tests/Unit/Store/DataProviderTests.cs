@@ -70,12 +70,14 @@ public class DataProviderTests
     {
         var provider = CreateProvider(cacheEnabled: false, out _);
         var servers = new List<Server> { new(Guid.NewGuid(), "srv", "host.hedgehog.batacek.eu") };
-        _serverService.Setup(s => s.ListServersAsync(100, 0)).ReturnsAsync(servers);
+        var userId = Guid.NewGuid();
+        _serverService.Setup(s => s.ListServersByOwnerAsync(userId, 100, 0)).ReturnsAsync(servers);
 
-        var result = await provider.GetServersByUserIdAsync(Guid.NewGuid());
+        var result = await provider.GetServersByUserIdAsync(userId);
 
         Assert.Single(result);
-        _serverService.Verify(s => s.ListServersAsync(100, 0), Times.Once);
+        _serverService.Verify(s => s.ListServersByOwnerAsync(userId, 100, 0), Times.Once);
+        _serverService.Verify(s => s.ListServersAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
     }
 
     [Fact]
@@ -84,12 +86,12 @@ public class DataProviderTests
         var provider = CreateProvider(cacheEnabled: true, out _);
         var userId = Guid.NewGuid();
         var servers = new List<Server> { new(Guid.NewGuid(), "srv", "host.hedgehog.batacek.eu") };
-        _serverService.Setup(s => s.ListServersAsync(100, 0)).ReturnsAsync(servers);
+        _serverService.Setup(s => s.ListServersByOwnerAsync(userId, 100, 0)).ReturnsAsync(servers);
 
         await provider.GetServersByUserIdAsync(userId);
         await provider.GetServersByUserIdAsync(userId);
 
-        _serverService.Verify(s => s.ListServersAsync(100, 0), Times.Once);
+        _serverService.Verify(s => s.ListServersByOwnerAsync(userId, 100, 0), Times.Once);
     }
 
     [Fact]
@@ -98,7 +100,7 @@ public class DataProviderTests
         var provider = CreateProvider(cacheEnabled: true, out var store);
         var userId = Guid.NewGuid();
         var server = new Server(Guid.NewGuid(), "srv", "host.hedgehog.batacek.eu");
-        _serverService.Setup(s => s.ListServersAsync(100, 0))
+        _serverService.Setup(s => s.ListServersByOwnerAsync(userId, 100, 0))
             .ReturnsAsync(new List<Server> { server });
 
         await provider.GetServersByUserIdAsync(userId); // caches the relation + server entity
@@ -106,7 +108,25 @@ public class DataProviderTests
 
         await provider.GetServersByUserIdAsync(userId); // relation present but entity gone -> reload
 
-        _serverService.Verify(s => s.ListServersAsync(100, 0), Times.Exactly(2));
+        _serverService.Verify(s => s.ListServersByOwnerAsync(userId, 100, 0), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task GetServersByUserIdAsync_GivesEachUserOnlyTheirOwnServers()
+    {
+        var provider = CreateProvider(cacheEnabled: true, out _);
+        var alice = Guid.NewGuid();
+        var bob = Guid.NewGuid();
+        var aliceServer = new Server(Guid.NewGuid(), "alice-srv", "alice.hedgehog.batacek.eu");
+        var bobServer = new Server(Guid.NewGuid(), "bob-srv", "bob.hedgehog.batacek.eu");
+        _serverService.Setup(s => s.ListServersByOwnerAsync(alice, 100, 0)).ReturnsAsync(new List<Server> { aliceServer });
+        _serverService.Setup(s => s.ListServersByOwnerAsync(bob, 100, 0)).ReturnsAsync(new List<Server> { bobServer });
+
+        var forAlice = await provider.GetServersByUserIdAsync(alice);
+        var forBob = await provider.GetServersByUserIdAsync(bob);
+
+        Assert.Equal(aliceServer.Guid, Assert.Single(forAlice).Guid);
+        Assert.Equal(bobServer.Guid, Assert.Single(forBob).Guid);
     }
 
     [Fact]

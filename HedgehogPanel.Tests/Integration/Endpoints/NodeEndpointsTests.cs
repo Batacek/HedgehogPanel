@@ -128,7 +128,7 @@ public class NodeEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
         var client = await AuthenticatedClientAsync("node_compat");
         var connectionFactory = new EndpointTestConnectionFactory(_db.ConnectionString);
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
-        var repository = new NodeRepository(connectionFactory, new InMemoryStore(new Mock<ILoggerService>().Object, config), config);
+        var repository = new NodeRepository(connectionFactory, new InMemoryStore(new Mock<ILoggerService>().Object, config), config, TestSecrets.Protector());
 
         await repository.CreateAsync(TestDataBuilder.CreateTestNode("Compat-Unpaired", "10.0.1.1", 50051));
         await repository.CreateAsync(PairedAt("Compat-Full", "10.0.1.2", "2.0.0"));

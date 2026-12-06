@@ -67,6 +67,31 @@ public static class NodeDaemonEndpoints
             }
         }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
+        // POST /api/nodes/{id}/trust-key - Trust another TLS key for the node's daemon
+        endpoints.MapPost("/api/nodes/{id}/trust-key", async (HttpContext ctx, INodeConnectionService connections, string id, TrustKeyRequest request) =>
+        {
+            if (!Guid.TryParse(id, out var nodeGuid))
+            {
+                return Results.BadRequest(new { error = "Invalid node ID" });
+            }
+
+            try
+            {
+                var connection = await connections.TrustKeyAsync(nodeGuid, request.Fingerprint, request.Certificate, ctx.RequestAborted);
+                await LogKeyTrustAsync(ctx, true, new { nodeId = nodeGuid, fingerprint = KeyFingerprint(connection) });
+                return Results.Ok(View(connection));
+            }
+            catch (DaemonException ex)
+            {
+                await LogKeyTrustAsync(ctx, false, new { nodeId = nodeGuid, failure = ex.Failure.ToString() });
+                return Failed(ex, "POST /api/nodes/{Id}/trust-key", id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Failed(ex, "POST /api/nodes/{Id}/trust-key", id);
+            }
+        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
         // GET /api/nodes/{id}/health - Read the load on the node's host
         endpoints.MapGet("/api/nodes/{id}/health", async (HttpContext ctx, INodeConnectionService connections, string id) =>
         {
@@ -106,9 +131,13 @@ public static class NodeDaemonEndpoints
         daemonVersion = connection.Node.DaemonVersion,
         protocolVersion = connection.Node.ProtocolVersion,
         compatibility = connection.Compatibility.ToString(),
+        keyFingerprint = KeyFingerprint(connection),
         lastError = connection.Node.LastError,
         lastSeen = connection.Node.LastSeen
     };
+
+    private static string? KeyFingerprint(NodeConnection connection) =>
+        connection.Node.DaemonKeyPin is { } pin ? DaemonKeys.Fingerprint(pin) : null;
 
     private static IResult Failed(Exception ex, string route, string id)
     {
@@ -138,13 +167,30 @@ public static class NodeDaemonEndpoints
     /// </summary>
     private static int StatusCodeFor(DaemonFailure failure) => failure switch
     {
-        DaemonFailure.InvalidOneTimeCode or DaemonFailure.InvalidRequest => StatusCodes.Status400BadRequest,
+        DaemonFailure.InvalidOneTimeCode or DaemonFailure.InvalidRequest
+            or DaemonFailure.KeyCheckMismatch => StatusCodes.Status400BadRequest,
         DaemonFailure.NotPaired or DaemonFailure.AlreadyRegistered or DaemonFailure.Incompatible
-            or DaemonFailure.IdentityMismatch => StatusCodes.Status409Conflict,
+            or DaemonFailure.IdentityMismatch or DaemonFailure.KeyMismatch => StatusCodes.Status409Conflict,
         DaemonFailure.NotSupported => StatusCodes.Status501NotImplemented,
         DaemonFailure.Timeout => StatusCodes.Status504GatewayTimeout,
         _ => StatusCodes.Status502BadGateway
     };
+
+    private static Task LogKeyTrustAsync(HttpContext ctx, bool success, object metadata)
+    {
+        var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
+        Guid? actorGuid = Guid.TryParse(actorGuidClaim, out var parsed) ? parsed : null;
+
+        return Logger.LogSecurityEventAsync(new SecurityEvent(
+            "Node.KeyTrusted",
+            null,
+            actorGuid,
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            ctx.Request.Headers["User-Agent"],
+            success,
+            metadata
+        ));
+    }
 
     private static Task LogPairingAsync(HttpContext ctx, bool success, object metadata)
     {
@@ -164,3 +210,6 @@ public static class NodeDaemonEndpoints
 }
 
 public record RegisterNodeRequest(string Code);
+
+/// <summary>The key to trust: the fingerprint the daemon prints, or the daemon's certificate in PEM.</summary>
+public record TrustKeyRequest(string? Fingerprint, string? Certificate);

@@ -1,0 +1,26 @@
+    :root { --err-accent: oklch(0.66 0.12 28); }
+
+    /* 400 — a square of data sliced and knocked out of alignment: "malformed / corrupt" */
+    .glyph-400 .blk {
+      position: absolute;
+      left: 25px;
+      width: 70px;
+      height: 34px;
+      border: 3px solid var(--err-accent);
+      background: color-mix(in oklab, var(--err-accent) 10%, transparent);
+    }
+    .glyph-400 .top { top: 26px; border-radius: 12px 12px 0 0; border-bottom: 0; animation: g400a 2.6s steps(1) infinite; }
+    .glyph-400 .bot { top: 60px; border-radius: 0 0 12px 12px; border-top: 0; animation: g400b 2.6s steps(1) infinite; }
+    @keyframes g400a {
+      0%,100% { transform: translateX(0); }
+      8%  { transform: translateX(-10px); }
+      12% { transform: translateX(5px); }
+      55% { transform: translateX(0); }
+    }
+    @keyframes g400b {
+      0%,100% { transform: translateX(0); }
+      10% { transform: translateX(11px); }
+      14% { transform: translateX(-4px); }
+      57% { transform: translateX(0); }
+    }
+  

@@ -27,9 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The 10.0 line, latest feature band; global.json accepts it through rollForward.
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -48,7 +49,6 @@ jobs:
           DB_NAME=hedgehog
           DB_USER=postgres
           DB_PASSWORD=postgres
-          JWT_SECRET=ci-only-jwt-secret-0123456789abcdef0123456789abcdef
           ENV
 
       - name: Restore

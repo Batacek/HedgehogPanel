@@ -279,7 +279,9 @@ window.__hh_load_data = async () => {
       daemonUuid: n.daemonUuid || null,
       protocolVersion: n.protocolVersion || null,
       compatibility: n.compatibility || null,
-      lastError: n.lastError || null
+      lastError: n.lastError || null,
+      /* SHA256:… of the daemon's pinned TLS key; null until one is pinned */
+      keyFingerprint: n.keyFingerprint || null
     }));
   }
 

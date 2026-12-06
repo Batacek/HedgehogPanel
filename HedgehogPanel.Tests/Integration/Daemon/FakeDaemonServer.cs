@@ -2,6 +2,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Net;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Grpc.Core;
 using Hedgehog.V1;
@@ -125,14 +127,25 @@ public sealed class FakeDaemonServer : IAsyncDisposable
         Port = port;
     }
 
-    public static async Task<FakeDaemonServer> StartAsync()
+    /// <summary>
+    /// Starts the daemon. With a certificate it serves TLS 1.3 like the real daemon; without one,
+    /// plain HTTP/2 like a daemon whose TLS is switched off.
+    /// </summary>
+    public static async Task<FakeDaemonServer> StartAsync(X509Certificate2? certificate = null,
+        SslProtocols protocols = SslProtocols.Tls13)
     {
         var daemon = new FakeDaemon();
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel =>
-            // Plain HTTP/2 without TLS, like the daemon itself.
-            kestrel.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2));
+            kestrel.Listen(IPAddress.Loopback, 0, listen =>
+            {
+                listen.Protocols = HttpProtocols.Http2;
+                if (certificate != null)
+                {
+                    listen.UseHttps(certificate, https => https.SslProtocols = protocols);
+                }
+            }));
         builder.Services.AddGrpc();
         builder.Services.AddSingleton(daemon);
 

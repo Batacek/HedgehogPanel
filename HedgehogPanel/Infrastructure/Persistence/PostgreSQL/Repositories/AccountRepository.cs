@@ -131,7 +131,7 @@ public class AccountRepository : IAccountRepository
          if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
          
          const string sql = @"INSERT INTO users (uuid, username, email, password_hash, firstname, middlename, lastname)
-                               VALUES (@id, @u, @e, crypt(@p, gen_salt('bf')), @f, @m, @l)";
+                               VALUES (@id, @u, @e, @p, @f, @m, @l)";
          await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
          cmd.Parameters.AddWithValue("@id", account.Guid);
          cmd.Parameters.AddWithValue("@u", account.Username);
@@ -150,7 +150,7 @@ public class AccountRepository : IAccountRepository
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
         string sql = @"UPDATE users SET username = @u, email = @e, firstname = @f, middlename = @m, lastname = @l";
-        if (newPasswordHash != null) sql += ", password_hash = crypt(@p, gen_salt('bf'))";
+        if (newPasswordHash != null) sql += ", password_hash = @p";
         sql += " WHERE uuid = @id";
         
         if (account.RowVersion > 0) sql += " AND xmin::text::int = @v";
@@ -179,43 +179,59 @@ public class AccountRepository : IAccountRepository
         return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
     }
     
-    // Pomocná metoda pro autentizaci, protože hashování je v DB
-    public async Task<Account?> AuthenticateAsync(string username, string password)
+    public async Task<(Guid Id, string PasswordHash)?> GetPasswordHashAsync(string username)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = @"SELECT uuid, username, email, firstname, middlename, lastname, xmin::text::int
-                              FROM users
-                              WHERE username = @u
-                                AND password_hash = crypt(@p, password_hash)
-                              LIMIT 1";
-        
-        Guid guid;
-        string uname, email;
-        string? first, middle, last;
-        uint xmin;
+        const string sql = "SELECT uuid, password_hash FROM users WHERE username = @u LIMIT 1";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@u", username);
+        await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
+        if (!await reader.ReadAsync()) return null;
 
-        await using (var cmd = new NpgsqlCommand(sql, npgsqlConn))
-        {
-            cmd.Parameters.AddWithValue("@u", username);
-            cmd.Parameters.AddWithValue("@p", password);
-            await using (var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync()))
-            {
-                if (!await reader.ReadAsync()) return null;
+        return (reader.GetGuid(0), reader.GetString(1));
+    }
 
-                guid = reader.GetGuid(0);
-                uname = reader.GetString(1);
-                email = reader.GetString(2);
-                first = reader.IsDBNull(3) ? null : reader.GetString(3);
-                middle = reader.IsDBNull(4) ? null : reader.GetString(4);
-                last = reader.IsDBNull(5) ? null : reader.GetString(5);
-                xmin = (uint)reader.GetInt32(6);
-            }
-        }
+    public async Task<bool> UpdatePasswordHashAsync(Guid id, string passwordHash)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        var groups = await LoadUserGroupsAsync(guid, npgsqlConn);
-        return new Account(guid, uname, email, true, null, first, middle, last, groups, xmin);
+        const string sql = "UPDATE users SET password_hash = @p WHERE uuid = @id";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@p", passwordHash);
+        cmd.Parameters.AddWithValue("@id", id);
+        return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+    }
+
+    public async Task<int> CountPasswordHashesStartingWithAsync(string prefix)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        // starts_with rather than LIKE, so characters such as '_' in the prefix are not wildcards.
+        const string sql = "SELECT count(*) FROM users WHERE starts_with(password_hash, @p)";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@p", prefix);
+        var count = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteScalarAsync());
+        return Convert.ToInt32(count);
+    }
+
+    public async Task<int> CountAdminsWhoCanSignInAsync(string lockedHashPrefix)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        const string sql = @"SELECT count(DISTINCT u.uuid)
+                             FROM users u
+                             JOIN user_groups ug ON ug.user_uuid = u.uuid
+                             JOIN groups g ON g.uuid = ug.group_uuid
+                             WHERE g.name = 'admin' AND NOT starts_with(u.password_hash, @locked)";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@locked", lockedHashPrefix);
+        var count = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteScalarAsync());
+        return Convert.ToInt32(count);
     }
 
 

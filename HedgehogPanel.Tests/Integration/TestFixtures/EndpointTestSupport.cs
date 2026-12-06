@@ -30,7 +30,7 @@ public static class EndpointTestSupport
         var username = Unique(prefix);
         var account = new Account(Guid.NewGuid(), username, $"{username}@hedgehog.batacek.eu");
         var repository = new AccountRepository(new EndpointTestConnectionFactory(connectionString));
-        await repository.CreateAsync(account, Password);
+        await repository.CreateAsync(account, TestPasswords.Hash(Password));
         return account;
     }
 
@@ -42,12 +42,15 @@ public static class EndpointTestSupport
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync();
 
-        var groupId = Guid.NewGuid();
+        // Group names are unique, so a second admin joins the existing group.
+        Guid groupId;
         await using (var groupCmd = new NpgsqlCommand(
-            "INSERT INTO groups (uuid, name, description) VALUES (@id, 'admin', 'Administrators')", conn))
+            "INSERT INTO groups (uuid, name, description) SELECT @id, 'admin', 'Administrators' " +
+            "WHERE NOT EXISTS (SELECT 1 FROM groups WHERE name = 'admin'); " +
+            "SELECT uuid FROM groups WHERE name = 'admin' LIMIT 1", conn))
         {
-            groupCmd.Parameters.AddWithValue("id", groupId);
-            await groupCmd.ExecuteNonQueryAsync();
+            groupCmd.Parameters.AddWithValue("id", Guid.NewGuid());
+            groupId = (Guid)(await groupCmd.ExecuteScalarAsync())!;
         }
 
         await using (var membershipCmd = new NpgsqlCommand(

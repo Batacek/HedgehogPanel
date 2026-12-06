@@ -6,6 +6,7 @@ using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Domain.Enums;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Domain.Exceptions;
 using HedgehogPanel.Infrastructure.Exceptions;
 using Moq;
@@ -26,7 +27,9 @@ public class NodeConnectionServiceTests
 
     public NodeConnectionServiceTests()
     {
-        _service = new NodeConnectionService(_nodes.Object, _daemons.Object);
+        // These tests cover pairing without TLS; the key check has tests of its own.
+        _service = new NodeConnectionService(_nodes.Object, _daemons.Object,
+            new HedgehogConfig { Daemon = new DaemonConfig { UseTls = false } });
         _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>()))
             .Callback<Node>(node => _savedPairing = node)
             .ReturnsAsync(true);
@@ -48,7 +51,7 @@ public class NodeConnectionServiceTests
         protocolVersion: "2.0.0", daemonToken: "token", lastSeen: new DateTime(2026, 1, 1)));
 
     private void ProbeReturns(string protocolVersion, ProtocolCompatibility compatibility) =>
-        _daemons.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonProbe(protocolVersion, compatibility, TimeSpan.FromSeconds(5)));
 
     private void HandshakeThrows(DaemonFailure failure) =>
@@ -63,7 +66,7 @@ public class NodeConnectionServiceTests
         var node = UnpairedNode();
         var daemonUuid = Guid.NewGuid();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(daemonUuid, "issued-token"));
 
         var result = await _service.PairAsync(node.Guid, Code);
@@ -84,12 +87,12 @@ public class NodeConnectionServiceTests
     {
         var node = UnpairedNode();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
 
         await _service.PairAsync(node.Guid, $"  {Code}\n");
 
-        _daemons.Verify(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()), Times.Once);
+        _daemons.Verify(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -124,7 +127,7 @@ public class NodeConnectionServiceTests
 
         Assert.Equal(DaemonFailure.Incompatible, ex.Failure);
         Assert.Contains("3.0.0", ex.Message);
-        _daemons.Verify(d => d.RegisterAsync(It.IsAny<Node>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _daemons.Verify(d => d.RegisterAsync(It.IsAny<Node>(), It.IsAny<string>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Null(_savedPairing);
     }
 
@@ -133,7 +136,7 @@ public class NodeConnectionServiceTests
     {
         var node = UnpairedNode();
         ProbeReturns("2.1.0", ProtocolCompatibility.Limited);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
 
         var result = await _service.PairAsync(node.Guid, Code);
@@ -147,7 +150,7 @@ public class NodeConnectionServiceTests
     {
         var node = UnpairedNode();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DaemonException(DaemonFailure.InvalidOneTimeCode, "wrong code"));
 
         var ex = await Assert.ThrowsAsync<DaemonException>(() => _service.PairAsync(node.Guid, Code));
@@ -162,7 +165,7 @@ public class NodeConnectionServiceTests
     {
         var node = PairedNode();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(node.DaemonUuid!.Value, "fresh-token"));
 
         await _service.PairAsync(node.Guid, Code);
@@ -176,7 +179,7 @@ public class NodeConnectionServiceTests
     {
         var node = UnpairedNode();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
         _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>()))
             .ThrowsAsync(new DatabaseConstraintException("nodes_daemon_uuid_key", new Exception()));
@@ -189,7 +192,7 @@ public class NodeConnectionServiceTests
     {
         var node = UnpairedNode();
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
-        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<CancellationToken>()))
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
         _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>())).ReturnsAsync(false);
 

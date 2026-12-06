@@ -19,8 +19,18 @@ public class ConfigLoaderTests
         // Assert
         Assert.NotNull(config);
         Assert.NotNull(config.Database);
-        Assert.NotNull(config.Auth);
+        Assert.NotNull(config.Security);
         Assert.NotNull(config.Server);
+    }
+
+    [Fact]
+    public void Load_WithEmptyArgs_KeepsHostsAndCrossOriginAccessClosed()
+    {
+        var config = ConfigLoader.Load(Array.Empty<string>());
+
+        Assert.DoesNotContain("*", config.Security.AllowedHosts);
+        Assert.False(config.Security.Cors.Enabled);
+        Assert.Empty(config.Security.Cors.AllowedOrigins);
     }
 
     [Fact]
@@ -157,28 +167,6 @@ public class ConfigLoaderTests
         finally
         {
             Environment.SetEnvironmentVariable("DB_NAME", originalName);
-        }
-    }
-
-    [Fact]
-    public void Load_WithEnvironmentVariables_OverridesJwtSecret()
-    {
-        // Arrange
-        var args = Array.Empty<string>();
-        var originalSecret = Environment.GetEnvironmentVariable("JWT_SECRET");
-        try
-        {
-            Environment.SetEnvironmentVariable("JWT_SECRET", "test-secret-key-12345");
-
-            // Act
-            var config = ConfigLoader.Load(args);
-
-            // Assert
-            Assert.Equal("test-secret-key-12345", config.Auth.Jwt.Secret);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("JWT_SECRET", originalSecret);
         }
     }
 

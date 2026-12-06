@@ -41,6 +41,15 @@ public enum DaemonFailure
     /// <summary>The daemon rejected the request as malformed.</summary>
     InvalidRequest,
 
+    /// <summary>The daemon presented a TLS key other than the one pinned for the node.</summary>
+    KeyMismatch,
+
+    /// <summary>
+    /// While pairing, the daemon's TLS key did not match the check part of the code: either the
+    /// code was mistyped, or someone between the panel and the daemon presented their own key.
+    /// </summary>
+    KeyCheckMismatch,
+
     /// <summary>Anything else: an unexpected status, or a response that makes no sense.</summary>
     Unexpected
 }

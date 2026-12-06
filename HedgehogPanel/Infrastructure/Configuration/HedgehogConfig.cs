@@ -1,9 +1,10 @@
+using System;
+
 namespace HedgehogPanel.Infrastructure.Configuration;
 
 public class HedgehogConfig
 {
     public ServerConfig Server { get; set; } = new();
-    public AuthConfig Auth { get; set; } = new();
     public DaemonConfig Daemon { get; set; } = new();
     public SecurityConfig Security { get; set; } = new();
     public FeaturesConfig Features { get; set; } = new();
@@ -11,6 +12,40 @@ public class HedgehogConfig
     public DatabaseConfig Database { get; set; } = new();
     public CacheConfig Cache { get; set; } = new();
     public IdentityConfig Identity { get; set; } = new();
+    public PanelConfig Panel { get; set; } = new();
+    public SetupConfig Setup { get; set; } = new();
+}
+
+public class PanelConfig
+{
+    /// <summary>
+    /// <c>Production</c> or <c>Demo</c>. A demo panel keeps the well-known default accounts
+    /// and sample servers; a production panel locks those accounts and asks for its first
+    /// administrator in a setup. When empty: Demo in Development, Production otherwise.
+    /// </summary>
+    public string? Mode { get; set; }
+}
+
+/// <summary>The first-run setup of a production panel that has no administrator yet.</summary>
+public class SetupConfig
+{
+    /// <summary>
+    /// Always ask for the setup code, even right after startup. For a panel that is reachable
+    /// from the internet before its administrator gets to it.
+    /// </summary>
+    public bool RequireCode { get; set; } = false;
+
+    /// <summary>How long after startup the setup can be started without the code.</summary>
+    public int OpenMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// How long a started setup stays reserved for the browser that started it without any
+    /// activity. After that someone else may start it.
+    /// </summary>
+    public int ReservationMinutes { get; set; } = 10;
+
+    /// <summary>Where the setup code is written next to the console log.</summary>
+    public string CodeFile { get; set; } = "data/setup-code";
 }
 
 public class IdentityConfig
@@ -28,20 +63,6 @@ public class ServerConfig
     public int Port { get; set; } = 5050;
 }
 
-public class AuthConfig
-{
-    public JwtConfig Jwt { get; set; } = new();
-}
-
-public class JwtConfig
-{
-    public string Issuer { get; set; } = "HedgehogPanel";
-    public string Audience { get; set; } = "HedgehogPanel.Client";
-    public int ExpiresInMinutes { get; set; } = 60;
-    public int RefreshTokenExpiresInDays { get; set; } = 30;
-    public string? Secret { get; set; }
-}
-
 public class DaemonConfig
 {
     public string ApiVersion { get; set; } = "v1";
@@ -51,6 +72,13 @@ public class DaemonConfig
     /// <summary>Wait before retry n is n times this, so retries back off linearly.</summary>
     public int RetryDelayMilliseconds { get; set; } = 200;
 
+    /// <summary>
+    /// Talk to daemons over TLS, pinning each daemon's key. Off only for daemons run with
+    /// <c>tls_mode = "disabled"</c> during development.
+    /// </summary>
+    public bool UseTls { get; set; } = true;
+
+    /// <summary>Accept any daemon key without checking it. For development only; logged as a warning.</summary>
     public bool AllowInsecureConnections { get; set; } = false;
 
     /// <summary>Whether the panel checks on its paired daemons in the background.</summary>
@@ -65,9 +93,79 @@ public class DaemonConfig
 
 public class SecurityConfig
 {
-    public string AllowedHosts { get; set; } = "*";
+    /// <summary>
+    /// Host names the panel answers to, separated by semicolons, such as
+    /// <c>panel.example.com;localhost</c>. A request for any other host is refused. Only the
+    /// local machine by default, so a deployment has to name its own address; <c>*</c> turns
+    /// the check off.
+    /// </summary>
+    public string AllowedHosts { get; set; } = "localhost;127.0.0.1;[::1]";
+
+    /// <summary>
+    /// Reverse proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> headers are
+    /// believed, as addresses or CIDR networks separated by semicolons, such as
+    /// <c>172.18.0.1;10.0.0.0/8</c>. The panel then sees the client's address (for the rate
+    /// limits, lockout and audit log) and whether the client used HTTPS. Empty: only a proxy on
+    /// the same machine (loopback) is believed; the headers from anyone else are ignored.
+    /// </summary>
+    public string TrustedProxies { get; set; } = "";
+
+    public HttpsConfig Https { get; set; } = new();
+
+    /// <summary>
+    /// The key that encrypts secrets the panel keeps in the database, such as daemon tokens:
+    /// 32 bytes, Base64. When empty, it is read from <see cref="SecretKeyFile"/>.
+    /// </summary>
+    public string? SecretKey { get; set; }
+
+    /// <summary>Where the secret key is kept when <see cref="SecretKey"/> is empty; created on first start.</summary>
+    public string SecretKeyFile { get; set; } = "data/secret-key";
+
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
+    public PasswordConfig Passwords { get; set; } = new();
+}
+
+public class PasswordConfig
+{
+    /// <summary>
+    /// bcrypt work factor: each step doubles the time one hash takes. Passwords hashed with
+    /// a lower factor are rehashed when their owner next signs in. Values below 10 are
+    /// accepted only in Development, where they keep tests fast.
+    /// </summary>
+    public int WorkFactor { get; set; } = 12;
+
+    /// <summary>
+    /// Mixes a secret that is kept outside the database into every password hash, so a copy
+    /// of the database alone is not enough to guess passwords. Losing the pepper locks every
+    /// account out, so it has to be backed up together with the panel.
+    /// </summary>
+    public bool UsePepper { get; set; } = false;
+
+    /// <summary>The pepper, at least 32 bytes. When empty, it is read from <see cref="PepperFile"/>.</summary>
+    public string? Pepper { get; set; }
+
+    /// <summary>Where the pepper is kept when <see cref="Pepper"/> is empty; created on first start.</summary>
+    public string PepperFile { get; set; } = "data/password-pepper";
+}
+
+/// <summary>How the panel insists on HTTPS. Neither applies in Development.</summary>
+public class HttpsConfig
+{
+    /// <summary>
+    /// Sends <c>Strict-Transport-Security</c> on HTTPS responses, so browsers use only HTTPS for
+    /// the panel's host from then on. Behind a proxy that terminates TLS, the proxy has to be in
+    /// <see cref="SecurityConfig.TrustedProxies"/> so the panel knows the request was HTTPS.
+    /// </summary>
+    public bool Hsts { get; set; } = true;
+
+    public int HstsMaxAgeDays { get; set; } = 365;
+
+    /// <summary>
+    /// Redirects plain HTTP requests to HTTPS. Off by default: a proxy usually does this
+    /// itself, and without a trusted proxy every request would look like HTTP and loop.
+    /// </summary>
+    public bool RedirectToHttps { get; set; } = false;
 }
 
 public class RateLimitConfig
@@ -76,15 +174,18 @@ public class RateLimitConfig
     public int RequestsPerMinute { get; set; } = 120;
 }
 
+/// <summary>
+/// Cross-origin access to the API. The panel's own pages are served from the same origin
+/// and do not need it, so it is off unless a deployment names the origins it trusts.
+/// </summary>
 public class CorsConfig
 {
-    public bool Enabled { get; set; } = true;
-    public string[] AllowedOrigins { get; set; } = ["*"];
+    public bool Enabled { get; set; } = false;
+    public string[] AllowedOrigins { get; set; } = [];
 }
 
 public class FeaturesConfig
 {
-    public bool RegistrationEnabled { get; set; } = true;
     public bool EmailVerification { get; set; } = false;
     public bool ApiKeys { get; set; } = false;
     public bool AuditLogging { get; set; } = true;
@@ -114,13 +215,65 @@ public class DatabaseConfig
     public string? Password { get; set; }
     public string? Name { get; set; }
 
-    public string ConnectionString => $"Host={Host};Port={Port};Username={Username};Password={Password};Database={Name}";
+    /// <summary>
+    /// TLS to the database, as Npgsql's SSL mode: Disable, Allow, Prefer (the default), Require,
+    /// VerifyCA or VerifyFull. Prefer falls back to plain text when the server offers no TLS, so
+    /// a database on another machine should use Require or better.
+    /// </summary>
+    public string? SslMode { get; set; }
+
+    /// <summary>CA certificate (PEM) to check the database's certificate with VerifyCA or VerifyFull.</summary>
+    public string? RootCertificate { get; set; }
+
+    /// <summary>
+    /// Built with Npgsql's builder, so a password containing <c>;</c>, <c>=</c> or quotes cannot
+    /// break the string or add settings to it.
+    /// </summary>
+    public string ConnectionString
+    {
+        get
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder
+            {
+                Host = Host,
+                Port = Port,
+                Username = Username,
+                Password = Password,
+                Database = Name,
+                // The panel signs in with a password. Trying GSS encryption first only fails, noisily,
+                // on Alpine, which has no Kerberos library.
+                GssEncryptionMode = Npgsql.GssEncryptionMode.Disable
+            };
+
+            if (!string.IsNullOrWhiteSpace(SslMode))
+            {
+                if (!Enum.TryParse<Npgsql.SslMode>(SslMode.Trim(), ignoreCase: true, out var mode))
+                {
+                    throw new InvalidOperationException(
+                        $"Database.SslMode is '{SslMode}'; use Disable, Allow, Prefer, Require, VerifyCA or VerifyFull.");
+                }
+
+                builder.SslMode = mode;
+            }
+
+            if (!string.IsNullOrWhiteSpace(RootCertificate))
+            {
+                builder.RootCertificate = RootCertificate;
+            }
+
+            return builder.ConnectionString;
+        }
+    }
 }
 
 public class CacheConfig
 {
     public bool Enabled { get; set; } = true;
-    public int EntityLimit { get; set; } = 0; // 0 = unlimited
+    /// <summary>
+    /// Most entries the memory store keeps per kind (entities, relations) before evicting the
+    /// oldest. 0 means no limit.
+    /// </summary>
+    public int EntityLimit { get; set; } = 10000;
     public int TtlMinutes { get; set; } = 0; // 0 = unlimited
     public WarmupConfig Warmup { get; set; } = new();
     public ConflictStrategy ConflictStrategy { get; set; } = ConflictStrategy.RefreshFromDb;

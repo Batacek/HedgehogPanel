@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using Serilog;
 using HedgehogPanel.API;
+using HedgehogPanel.API.Setup;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Persistence;
@@ -22,15 +23,13 @@ using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Exceptions;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
 using DotNetEnv;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -70,8 +69,20 @@ public static class HedgehogStartupExtensions
         
         builder.Host.UseSerilog();
 
-        if (config.Security.Cors.Enabled)
+        ConfigureAllowedHosts(builder, config, logger);
+        builder.Services.AddReverseProxySupport(config, logger);
+
+        if (config.Security.Cors.Enabled && config.Security.Cors.AllowedOrigins.Length == 0)
         {
+            logger.Warning("CORS is enabled but no origins are allowed; cross-origin requests stay blocked.");
+        }
+        else if (config.Security.Cors.Enabled)
+        {
+            if (config.Security.Cors.AllowedOrigins.Contains("*"))
+            {
+                logger.Warning("CORS allows any origin. Name the origins that may call the API instead of '*'.");
+            }
+
             builder.Services.AddCors(options =>
             {
                 options.AddDefaultPolicy(policy =>
@@ -87,6 +98,18 @@ public static class HedgehogStartupExtensions
             });
         }
 
+        if (!config.Daemon.UseTls)
+        {
+            logger.Warning("Daemon.UseTls is off: tokens travel to daemons in plain text. Use this only with daemons run " +
+                           "with tls_mode = \"disabled\" for local development.");
+        }
+
+        if (config.Daemon.AllowInsecureConnections)
+        {
+            logger.Warning("Daemon.AllowInsecureConnections is on: certificates of daemons are not checked, " +
+                           "so anyone between the panel and a daemon can pose as the daemon.");
+        }
+
         logger.Information("Configuring services...");
 
         // Database configuration
@@ -95,6 +118,7 @@ public static class HedgehogStartupExtensions
         if (string.IsNullOrEmpty(config.Database.Name)) throw new InvalidOperationException("DB_NAME (Database.Name) must be set.");
         
         var connectionString = config.Database.ConnectionString;
+        WarnIfDatabaseTrafficMayBePlain(config.Database, logger);
 
         builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(connectionString));
         builder.Services.AddSingleton<IDbConnectionFactory, NpgsqlConnectionFactory>();
@@ -112,8 +136,29 @@ public static class HedgehogStartupExtensions
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
+        // The schema first: everything after it may rely on the current tables and columns.
+        builder.Services.AddHostedService<SchemaMigrationStartup>();
+
+        // Daemon tokens are encrypted in the database with a key kept outside it.
+        builder.Services.AddSingleton<SecretKey>();
+        builder.Services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
+        builder.Services.AddHostedService<DaemonTokenEncryption>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
+
+        // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
+        builder.Services.AddSingleton<PasswordPepper>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<PasswordPepper>());
+        builder.Services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
+
+        // Demo or production, and the first-run setup. The initializer runs after the pepper, so
+        // the default accounts are hashed with the right settings, and before the first request.
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IPanelModeProvider, PanelModeProvider>();
+        builder.Services.AddSingleton<FirstRunSetup>();
+        builder.Services.AddHostedService<PanelModeInitializer>();
+        builder.Services.AddHostedService<SetupAnnouncer>();
+
         builder.Services.AddSingleton<IAccountService, AccountService>();
         builder.Services.AddSingleton<IServerService, ServerService>();
         builder.Services.AddSingleton<IGroupService, GroupService>();
@@ -127,6 +172,7 @@ public static class HedgehogStartupExtensions
 
         // gRPC client factory for daemon communication
         builder.Services.AddSingleton<IDaemonGrpcClientFactory, DaemonGrpcClientFactory>();
+        builder.Services.AddSingleton<IDaemonCertificateAuthorities, DaemonCertificateAuthorityStore>();
         builder.Services.AddSingleton<INodeDaemonService, NodeDaemonService>();
         builder.Services.AddSingleton<INodeConnectionService, NodeConnectionService>();
         builder.Services.AddHostedService<NodeHealthPoller>();
@@ -186,6 +232,20 @@ public static class HedgehogStartupExtensions
                     QueueProcessingOrder = QueueProcessingOrder.OldestFirst
                 });
             });
+
+            // Setup codes: on top of five wrong codes replacing the code, one address cannot keep trying.
+            options.AddPolicy(SetupEndpoints.RateLimitPolicy, httpContext =>
+            {
+                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return RateLimitPartition.GetSlidingWindowLimiter($"setup:{ip}", _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 20,
+                    Window = TimeSpan.FromMinutes(5),
+                    SegmentsPerWindow = 5,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                });
+            });
         });
 
         builder.Services.AddHttpClient("FontProxy", client =>
@@ -199,27 +259,9 @@ public static class HedgehogStartupExtensions
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
         logger.Information("Setting up authentication and authorization...");
-        var jwtSecret = config.Auth.Jwt.Secret;
-        var jwtKeyBytes = !string.IsNullOrWhiteSpace(jwtSecret) ? Encoding.UTF8.GetBytes(jwtSecret) : Array.Empty<byte>();
-        var jwtEnabled = jwtKeyBytes.Length >= 32;
-
-        if (jwtEnabled)
-        {
-            builder.Services.AddAuthentication(options =>
-            {
-                options.DefaultScheme = "AppAuth";
-                options.DefaultChallengeScheme = "AppAuth";
-            })
-            .AddPolicyScheme("AppAuth", "JWT or Cookie", options =>
-            {
-                options.ForwardDefaultSelector = context =>
-                {
-                    var authHeader = context.Request.Headers["Authorization"].ToString();
-                    if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                        return JwtBearerDefaults.AuthenticationScheme;
-                    return CookieAuthenticationDefaults.AuthenticationScheme;
-                };
-            })
+        // Sessions live only in an HttpOnly cookie. There are no bearer tokens, so there is no
+        // signing secret that could leak and let someone mint a session.
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
                 options.LoginPath = "/html/login.html";
@@ -228,37 +270,7 @@ public static class HedgehogStartupExtensions
                 options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
                 options.SlidingExpiration = true;
-            })
-            .AddJwtBearer(options =>
-            {
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = true,
-                    ValidIssuer = config.Auth.Jwt.Issuer,
-                    ValidateAudience = true,
-                    ValidAudience = config.Auth.Jwt.Audience,
-                    ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(jwtKeyBytes),
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.Zero
-                };
             });
-            logger.Information("Authentication configured with Cookie + JWT (policy scheme).");
-        }
-        else
-        {
-            builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-                .AddCookie(options =>
-                {
-                    options.LoginPath = "/html/login.html";
-                    options.Cookie.Name = "HedgehogAuth";
-                    options.Cookie.HttpOnly = true;
-                    options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
-                    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
-                    options.SlidingExpiration = true;
-                });
-            logger.Warning("JWT secret is not configured or too short; JWT authentication disabled, cookie-only.");
-        }
 
         builder.Services.AddAuthorization(options =>
         {
@@ -280,6 +292,9 @@ public static class HedgehogStartupExtensions
         var config = app.Services.GetRequiredService<HedgehogConfig>();
         var logger = HedgehogLogger.ForContext<WebApplication>();
 
+        // First of all, so every middleware below sees the client instead of a reverse proxy.
+        app.UseReverseProxySupport(config, app.Environment.IsDevelopment());
+
         // Initialize static logger with database logger
         var dbLogger = app.Services.GetRequiredService<DatabaseLoggerService>();
         HedgehogLogger.Initialize(dbLogger);
@@ -295,8 +310,10 @@ public static class HedgehogStartupExtensions
             context.Response.Headers.Append("Content-Security-Policy", 
                 "default-src 'self'; " +
                 $"script-src 'self' 'nonce-{nonce}'; " +
-                "style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data:; " +
+                // No inline styles or data: images: every stylesheet and image is a file of the panel's
+                // own. Styles that scripts set through the DOM (such as React's style props) still work.
+                "style-src 'self'; " +
+                "img-src 'self'; " +
                 "font-src 'self'; " +
                 "connect-src 'self'; " +
                 "frame-ancestors 'none'; " +
@@ -324,7 +341,7 @@ public static class HedgehogStartupExtensions
         });
 
         app.UseSerilogRequestLogging();
-        if (config.Security.Cors.Enabled)
+        if (config.Security.Cors.Enabled && config.Security.Cors.AllowedOrigins.Length > 0)
         {
             app.UseCors();
         }
@@ -406,6 +423,7 @@ public static class HedgehogStartupExtensions
             var path = context.Request.Path;
             bool isApi = path.StartsWithSegments("/api");
             bool isLoginPage = path.Equals("/html/login.html", StringComparison.OrdinalIgnoreCase);
+            bool isSetupPage = path.Equals("/html/setup.html", StringComparison.OrdinalIgnoreCase);
             bool isCss = path.StartsWithSegments("/html/css") || path.Value?.EndsWith(".css", StringComparison.OrdinalIgnoreCase) == true;
             bool isJs = path.StartsWithSegments("/html/js") || path.Value?.EndsWith(".js", StringComparison.OrdinalIgnoreCase) == true;
             bool isAsset = isCss || isJs || path.StartsWithSegments("/favicon.ico") || path.StartsWithSegments("/html/images") || path.StartsWithSegments("/html/assets");
@@ -416,7 +434,7 @@ public static class HedgehogStartupExtensions
             {
                 if (!isAuthenticated)
                 {
-                    if (path == "/" || (path.StartsWithSegments("/html") && !isLoginPage && !isAsset))
+                    if (path == "/" || (path.StartsWithSegments("/html") && !isLoginPage && !isSetupPage && !isAsset))
                     {
                         context.Response.Redirect("/html/login.html");
                         return;
@@ -507,16 +525,17 @@ public static class HedgehogStartupExtensions
                 statusCode: 500);
         }).AllowAnonymous();
 
-        app.MapGet("/html/login.html", async (HttpContext ctx, IWebHostEnvironment env) =>
+        app.MapGet("/html/login.html", async (HttpContext ctx, IWebHostEnvironment env, FirstRunSetup setup) =>
         {
-            var loginPath = Path.Combine(env.ContentRootPath, "Web", "wwwroot", "login.html");
-            var html = await File.ReadAllTextAsync(loginPath);
-            var nonce = ctx.Items["csp-nonce"]?.ToString() ?? "";
-            
-            // Inject nonce into the inline script tag
-            html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
-            
-            return Results.Content(html, "text/html; charset=utf-8");
+            // Nobody can sign in as an administrator until the first one exists.
+            if (setup.IsRequired) return Results.Redirect("/html/setup.html");
+            return await PageWithNonceAsync(ctx, env, "login.html");
+        }).AllowAnonymous();
+
+        app.MapGet("/html/setup.html", async (HttpContext ctx, IWebHostEnvironment env, FirstRunSetup setup) =>
+        {
+            if (!setup.IsRequired) return Results.Redirect("/html/login.html");
+            return await PageWithNonceAsync(ctx, env, "setup.html");
         }).AllowAnonymous();
         
         if (app.Environment.IsDevelopment())
@@ -527,6 +546,18 @@ public static class HedgehogStartupExtensions
         app.MapApi();
 
         return app;
+    }
+
+    /// <summary>
+    /// Serves a standalone page from wwwroot with this request's CSP nonce on its inline script,
+    /// which the Content-Security-Policy would block otherwise.
+    /// </summary>
+    private static async Task<IResult> PageWithNonceAsync(HttpContext ctx, IWebHostEnvironment env, string fileName)
+    {
+        var html = await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "Web", "wwwroot", fileName));
+        var nonce = ctx.Items["csp-nonce"]?.ToString() ?? "";
+        html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
+        return Results.Content(html, "text/html; charset=utf-8");
     }
 
     /// <summary>
@@ -550,6 +581,74 @@ public static class HedgehogStartupExtensions
         return true;
     }
 
+    /// <summary>
+    /// Feeds <see cref="SecurityConfig.AllowedHosts"/> to ASP.NET Core's host filtering, which
+    /// refuses requests whose Host header names anything else. The framework adds the middleware
+    /// itself; without these options it would fall back to allowing every host.
+    /// </summary>
+    private static void ConfigureAllowedHosts(WebApplicationBuilder builder, HedgehogConfig config, ILoggerService logger)
+    {
+        var hosts = (config.Security.AllowedHosts ?? string.Empty)
+            .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (hosts.Length == 0)
+        {
+            hosts = new SecurityConfig().AllowedHosts.Split(';');
+            logger.Warning("Security.AllowedHosts is empty; only {Hosts} are allowed.", string.Join(";", hosts));
+        }
+
+        if (hosts.Contains("*"))
+        {
+            logger.Warning("Security.AllowedHosts allows any host. Name the host names the panel is reached by instead of '*'.");
+        }
+        else
+        {
+            logger.Information("Allowed hosts: {Hosts}", string.Join(";", hosts));
+        }
+
+        builder.Services.Configure<HostFilteringOptions>(options => options.AllowedHosts = hosts);
+    }
+
+    /// <summary>
+    /// Warns when the database looks like it is on another network but TLS is not required. A
+    /// name without a dot (such as a Docker service) or a private address counts as local.
+    /// </summary>
+    private static void WarnIfDatabaseTrafficMayBePlain(DatabaseConfig database, ILoggerService logger)
+    {
+        var mode = (database.SslMode ?? "Prefer").Trim().ToLowerInvariant();
+        if (mode is "require" or "verifyca" or "verify-ca" or "verifyfull" or "verify-full") return;
+
+        var host = database.Host.Trim();
+        bool remote;
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var address))
+        {
+            remote = !System.Net.IPAddress.IsLoopback(address) && !IsPrivate(address);
+        }
+        else
+        {
+            remote = host.Contains('.') && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (remote)
+        {
+            logger.Warning("The database at {Host} is reached without requiring TLS (Database.SslMode {Mode}). " +
+                           "Set DB_SSL_MODE=Require, or VerifyFull with DB_ROOT_CERT, when it is on another network.",
+                host, database.SslMode ?? "Prefer");
+        }
+    }
+
+    private static bool IsPrivate(System.Net.IPAddress address)
+    {
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+            return address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal;
+
+        var b = address.GetAddressBytes();
+        return b[0] == 10
+               || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+               || (b[0] == 192 && b[1] == 168)
+               || (b[0] == 100 && b[1] >= 64 && b[1] <= 127); // carrier-grade NAT, also used by Tailscale
+    }
+
     private static void InitializeSerilog(HedgehogConfig config)
     {
         try
@@ -558,7 +657,9 @@ public static class HedgehogStartupExtensions
                 .MinimumLevel.Is(Enum.TryParse<Serilog.Events.LogEventLevel>(config.Logging.Level, true, out var level) ? level : Serilog.Events.LogEventLevel.Information)
                 .Enrich.FromLogContext()
                 .Enrich.WithMachineName()
-                .Enrich.WithThreadId();
+                .Enrich.WithThreadId()
+                // Last, so it also covers properties the other enrichers added.
+                .Enrich.With<ControlCharacterEnricher>();
 
             if (config.Logging.LogToConsole)
             {
