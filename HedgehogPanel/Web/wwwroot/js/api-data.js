@@ -257,7 +257,12 @@ window.__hh_load_data = async () => {
         ram: 0,
         disk: 0,
         uptime: "—",
-        description: s.description || ""
+        description: s.description || "",
+        /* short address in this user's list: number (1-254) and DNS-style label */
+        localId: s.localId != null ? s.localId : null,
+        localDn: s.localDn || null,
+        address: s.address || null,
+        dnsAddress: s.dnsAddress || null
       };
     });
   }
