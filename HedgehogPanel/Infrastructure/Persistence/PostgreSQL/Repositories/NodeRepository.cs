@@ -52,7 +52,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at FROM nodes WHERE uuid = @id LIMIT 1";
+        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at, daemon_key_pin FROM nodes WHERE uuid = @id LIMIT 1";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", guid);
         await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
@@ -97,7 +97,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at FROM nodes ORDER BY name LIMIT @limit OFFSET @offset";
+        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at, daemon_key_pin FROM nodes ORDER BY name LIMIT @limit OFFSET @offset";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@limit", limit);
         cmd.Parameters.AddWithValue("@offset", offset);
@@ -131,7 +131,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at FROM nodes WHERE daemon_token IS NOT NULL ORDER BY name";
+        const string sql = "SELECT uuid, name, ip_address, port, description, status, daemon_uuid, daemon_version, protocol_version, daemon_token, last_error, last_seen, created_at, daemon_key_pin FROM nodes WHERE daemon_token IS NOT NULL ORDER BY name";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
 
         var list = new List<Node>();
@@ -230,7 +230,7 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen WHERE uuid = @id";
+        const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen, daemon_key_pin = @keyPin WHERE uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
         cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
@@ -239,6 +239,7 @@ public class NodeRepository : INodeRepository
         cmd.Parameters.AddWithValue("@token", ProtectedToken(node));
         cmd.Parameters.AddWithValue("@lastError", (object?)node.LastError ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
+        cmd.Parameters.AddWithValue("@keyPin", (object?)node.DaemonKeyPin ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@id", node.Guid);
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
@@ -291,6 +292,28 @@ public class NodeRepository : INodeRepository
         if (result && _config.Cache.Enabled)
         {
             _store.Remove<Node>(node.Guid);
+            InvalidateListCache();
+        }
+
+        return result;
+    }
+
+    public async Task<bool> SaveKeyPinAsync(Guid nodeId, string keyPin, string? replacing)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        // Only over the pin the caller saw, so two changes at once cannot silently overwrite each other.
+        const string sql = "UPDATE nodes SET daemon_key_pin = @pin WHERE uuid = @id AND daemon_key_pin IS NOT DISTINCT FROM @old";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@pin", keyPin);
+        cmd.Parameters.AddWithValue("@id", nodeId);
+        cmd.Parameters.Add(new NpgsqlParameter("@old", NpgsqlDbType.Varchar) { Value = (object?)replacing ?? DBNull.Value });
+        var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+
+        if (result && _config.Cache.Enabled)
+        {
+            _store.Remove<Node>(nodeId);
             InvalidateListCache();
         }
 
@@ -380,7 +403,8 @@ public class NodeRepository : INodeRepository
             lastError: reader.IsDBNull(10) ? null : reader.GetString(10),
             // Stored as UTC without a zone; marking the kind makes it serialize with a Z, so a browser does not read it as local time.
             lastSeen: reader.IsDBNull(11) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(11), DateTimeKind.Utc),
-            createdAt: reader.IsDBNull(12) ? (DateTime?)null : reader.GetDateTime(12)
+            createdAt: reader.IsDBNull(12) ? (DateTime?)null : reader.GetDateTime(12),
+            daemonKeyPin: reader.IsDBNull(13) ? null : reader.GetString(13)
         );
     }
 
