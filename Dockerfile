@@ -1,5 +1,5 @@
-# Hedgehog Panel: build with the .NET 8 SDK, run on the smaller ASP.NET runtime image.
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# Hedgehog Panel: build with the .NET 10 SDK, run on the smaller ASP.NET runtime image.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore first, so the packages layer is reused while only the code changes.
@@ -9,12 +9,15 @@ RUN mkdir HedgehogPanel && mv HedgehogPanel.csproj HedgehogPanel/ && dotnet rest
 COPY . .
 RUN dotnet publish HedgehogPanel/HedgehogPanel.csproj -c Release --no-restore -o /app
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
+# Alpine, because its OpenSSL (3.5) supports the post-quantum key exchange for TLS to the
+# daemons; the default Ubuntu-based image ships OpenSSL 3.0, which does not.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine
 WORKDIR /app
 COPY --from=build /app .
 
-# data/ holds the panel identity, the setup code and the optional password pepper; logs/ the
-# log files. Both belong on volumes. The panel runs as the image's unprivileged "app" user.
+# data/ holds the panel identity, the secret key, the setup code and the optional password
+# pepper; logs/ the log files. Both belong on volumes. The panel runs as the image's
+# unprivileged "app" user.
 RUN mkdir -p /app/data /app/logs && chown -R app:app /app/data /app/logs
 USER app
 

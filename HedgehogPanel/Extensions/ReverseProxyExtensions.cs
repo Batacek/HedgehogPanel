@@ -6,7 +6,6 @@ using HedgehogPanel.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
-using IPNetwork = Microsoft.AspNetCore.HttpOverrides.IPNetwork;
 
 namespace HedgehogPanel.Extensions;
 
@@ -36,9 +35,9 @@ public static class ReverseProxyExtensions
             if (proxies.Length > 0 || networks.Length > 0)
             {
                 options.KnownProxies.Clear();
-                options.KnownNetworks.Clear();
+                options.KnownIPNetworks.Clear();
                 foreach (var proxy in proxies) options.KnownProxies.Add(proxy);
-                foreach (var network in networks) options.KnownNetworks.Add(network);
+                foreach (var network in networks) options.KnownIPNetworks.Add(network);
             }
             // Otherwise the framework's defaults stay: only loopback, a proxy on the same machine.
         });
@@ -96,7 +95,7 @@ public static class ReverseProxyExtensions
     }
 
     /// <summary>Splits <c>10.0.0.5;172.18.0.0/16</c> into proxy addresses and networks.</summary>
-    public static (IPAddress[] Proxies, IPNetwork[] Networks) ParseTrustedProxies(string? value)
+    public static (IPAddress[] Proxies, System.Net.IPNetwork[] Networks) ParseTrustedProxies(string? value)
     {
         var entries = (value ?? string.Empty)
             .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -112,14 +111,11 @@ public static class ReverseProxyExtensions
             : throw new InvalidOperationException(
                 $"Security.TrustedProxies contains '{entry}', which is not an IP address or a CIDR network.");
 
-    private static IPNetwork ParseNetwork(string entry)
+    private static System.Net.IPNetwork ParseNetwork(string entry)
     {
-        var slash = entry.IndexOf('/');
-        if (IPAddress.TryParse(entry[..slash], out var prefix) &&
-            int.TryParse(entry[(slash + 1)..], out var length) &&
-            length >= 0 && length <= (prefix.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32))
+        if (entry.IndexOf('/') > 0 && System.Net.IPNetwork.TryParse(entry, out var network))
         {
-            return new IPNetwork(prefix, length);
+            return network;
         }
 
         throw new InvalidOperationException(
