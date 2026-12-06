@@ -15,7 +15,7 @@
   ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═════╝ ╚═╝  ╚═╝╚══════╝╚══════╝
 
   Database Name:    hedgehogdb
-  Version:          1.3.0
+  Version:          1.4.0
   Created:          2026
   
   Description:      Database for Server Management System
@@ -45,6 +45,10 @@ DROP TABLE IF EXISTS users CASCADE;
 DROP TABLE IF EXISTS user_security_events CASCADE;
 DROP TABLE IF EXISTS daemon_certificate_authorities CASCADE;
 DROP TABLE IF EXISTS schema_migrations CASCADE;
+DROP TABLE IF EXISTS service_local_ids CASCADE;
+DROP TABLE IF EXISTS server_local_ids CASCADE;
+DROP TABLE IF EXISTS user_local_ids CASCADE;
+DROP TABLE IF EXISTS local_id_cursors CASCADE;
 */
 
 -- Users
@@ -127,7 +131,8 @@ CREATE TABLE services (
                           type SMALLINT NOT NULL, -- small integer for service type
                           description TEXT,
                           created_at TIMESTAMP DEFAULT now(),
-                          FOREIGN KEY (server_uuid) REFERENCES servers(uuid) ON DELETE CASCADE
+                          FOREIGN KEY (server_uuid) REFERENCES servers(uuid) ON DELETE CASCADE,
+                          CONSTRAINT services_uuid_server_uniq UNIQUE (uuid, server_uuid) -- lets service_local_ids name both
 );
 
 -- Server owners (many-to-many: users & groups)
@@ -207,6 +212,53 @@ CREATE INDEX idx_user_security_events_actor_time
     ON user_security_events (actor_user_id, occurred_at_utc DESC);
 
 
+-- Short addresses: the local numbers (1-254, as in 1.22.3) and DNS-style labels (as in
+-- web.db1.alice) of users, servers and services. A user's number and label are global; a server's
+-- are in the list of one user, a service's in that user's entry for its server. Entries of owners
+-- are made by the panel; an alias is an entry someone made for a server or service they can see.
+CREATE TABLE user_local_ids (
+                       user_uuid UUID PRIMARY KEY REFERENCES users(uuid) ON DELETE CASCADE,
+                       local_id SMALLINT UNIQUE CHECK (local_id BETWEEN 1 AND 254), -- none once all are taken
+                       local_dn VARCHAR(63) NOT NULL UNIQUE
+                           CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]')
+);
+
+CREATE TABLE server_local_ids (
+                       user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                       server_uuid UUID NOT NULL REFERENCES servers(uuid) ON DELETE CASCADE,
+                       local_id SMALLINT CHECK (local_id BETWEEN 1 AND 254),
+                       local_dn VARCHAR(63) NOT NULL
+                           CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]'),
+                       is_alias BOOLEAN NOT NULL DEFAULT false,
+                       PRIMARY KEY (user_uuid, server_uuid),
+                       UNIQUE (user_uuid, local_id),
+                       UNIQUE (user_uuid, local_dn)
+);
+CREATE INDEX idx_server_local_ids_server ON server_local_ids(server_uuid);
+
+CREATE TABLE service_local_ids (
+                       user_uuid UUID NOT NULL,
+                       server_uuid UUID NOT NULL,
+                       service_uuid UUID NOT NULL,
+                       local_id SMALLINT CHECK (local_id BETWEEN 1 AND 254),
+                       local_dn VARCHAR(63) NOT NULL
+                           CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]'),
+                       is_alias BOOLEAN NOT NULL DEFAULT false,
+                       PRIMARY KEY (user_uuid, service_uuid),
+                       UNIQUE (user_uuid, server_uuid, local_id),
+                       UNIQUE (user_uuid, server_uuid, local_dn),
+                       FOREIGN KEY (user_uuid, server_uuid) REFERENCES server_local_ids(user_uuid, server_uuid) ON DELETE CASCADE,
+                       FOREIGN KEY (service_uuid, server_uuid) REFERENCES services(uuid, server_uuid) ON DELETE CASCADE
+);
+CREATE INDEX idx_service_local_ids_service ON service_local_ids(service_uuid);
+
+-- The number given out last in each list. The next one is the next free number after it, so a
+-- number that was freed comes back only after the others, the way process IDs do.
+CREATE TABLE local_id_cursors (
+                       scope VARCHAR(100) PRIMARY KEY,
+                       last_id SMALLINT NOT NULL DEFAULT 0
+);
+
 -- The schema version this file describes. The panel applies newer migrations itself, or
 -- `dotnet HedgehogPanel.dll migrate` does with a role that may change the schema.
 CREATE TABLE schema_migrations (
@@ -215,7 +267,8 @@ CREATE TABLE schema_migrations (
                        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO schema_migrations (version, description)
-VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities');
+VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities'),
+       (2, 'Short addresses: local numbers and labels of users, servers and services');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
