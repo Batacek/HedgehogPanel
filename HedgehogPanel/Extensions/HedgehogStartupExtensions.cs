@@ -98,6 +98,12 @@ public static class HedgehogStartupExtensions
             });
         }
 
+        if (!config.Daemon.UseTls)
+        {
+            logger.Warning("Daemon.UseTls is off: tokens travel to daemons in plain text. Use this only with daemons run " +
+                           "with tls_mode = \"disabled\" for local development.");
+        }
+
         if (config.Daemon.AllowInsecureConnections)
         {
             logger.Warning("Daemon.AllowInsecureConnections is on: certificates of daemons are not checked, " +
@@ -130,6 +136,9 @@ public static class HedgehogStartupExtensions
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
+        // The schema first: everything after it may rely on the current tables and columns.
+        builder.Services.AddHostedService<SchemaMigrationStartup>();
+
         // Daemon tokens are encrypted in the database with a key kept outside it.
         builder.Services.AddSingleton<SecretKey>();
         builder.Services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
@@ -163,6 +172,7 @@ public static class HedgehogStartupExtensions
 
         // gRPC client factory for daemon communication
         builder.Services.AddSingleton<IDaemonGrpcClientFactory, DaemonGrpcClientFactory>();
+        builder.Services.AddSingleton<IDaemonCertificateAuthorities, DaemonCertificateAuthorityStore>();
         builder.Services.AddSingleton<INodeDaemonService, NodeDaemonService>();
         builder.Services.AddSingleton<INodeConnectionService, NodeConnectionService>();
         builder.Services.AddHostedService<NodeHealthPoller>();

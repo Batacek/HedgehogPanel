@@ -27,8 +27,8 @@ public class NodeDaemonServiceTests
 
     public NodeDaemonServiceTests()
     {
-        _factory.Setup(f => f.CreateClient(It.IsAny<string>()))
-            .Callback<string>(address => _addresses.Add(address))
+        _factory.Setup(f => f.CreateClient(It.IsAny<string>(), It.IsAny<DaemonTlsPolicy?>()))
+            .Callback<string, DaemonTlsPolicy?>((address, _) => _addresses.Add(address))
             .Returns(_client.Object);
     }
 
@@ -40,6 +40,7 @@ public class NodeDaemonServiceTests
         {
             Daemon = new DaemonConfig
             {
+                UseTls = false,
                 RequestTimeoutSeconds = TimeoutSeconds,
                 RetryCount = retryCount,
                 RetryDelayMilliseconds = 0
@@ -103,7 +104,7 @@ public class NodeDaemonServiceTests
     [Fact]
     public async Task InvalidAddress_IsReportedAsSuch()
     {
-        _factory.Setup(f => f.CreateClient(It.IsAny<string>())).Throws(new UriFormatException("bad"));
+        _factory.Setup(f => f.CreateClient(It.IsAny<string>(), It.IsAny<DaemonTlsPolicy?>())).Throws(new UriFormatException("bad"));
 
         var ex = await Assert.ThrowsAsync<DaemonException>(() => Service().ProbeAsync(UnpairedNode("not a host")));
 
@@ -182,7 +183,7 @@ public class NodeDaemonServiceTests
         cts.Cancel();
         ProbeThrows(StatusCode.Cancelled);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service().ProbeAsync(UnpairedNode(), cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service().ProbeAsync(UnpairedNode(), cancellationToken: cts.Token));
     }
 
     // ---------- probe ----------

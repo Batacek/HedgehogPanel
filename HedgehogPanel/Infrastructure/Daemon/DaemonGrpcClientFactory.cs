@@ -1,35 +1,34 @@
+using System;
 using System.Net.Http;
+using System.Net.Security;
+using System.Security.Authentication;
 using Grpc.Net.Client;
 using Hedgehog.V1;
-using HedgehogPanel.Infrastructure.Configuration;
 
 namespace HedgehogPanel.Infrastructure.Daemon;
 
 public class DaemonGrpcClientFactory : IDaemonGrpcClientFactory
 {
-    private readonly HedgehogConfig _config;
-
-    public DaemonGrpcClientFactory(HedgehogConfig config)
+    public IDaemonGrpcClient CreateClient(string daemonAddress, DaemonTlsPolicy? tls = null)
     {
-        _config = config;
-    }
-
-    public IDaemonGrpcClient CreateClient(string daemonAddress)
-    {
-        var channelOptions = new GrpcChannelOptions();
-
-        if (_config.Daemon.AllowInsecureConnections)
+        var handler = new SocketsHttpHandler();
+        if (daemonAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            channelOptions.HttpHandler = new SocketsHttpHandler
+            var policy = tls ?? throw new ArgumentNullException(nameof(tls), "An https daemon address needs a TLS policy.");
+            handler.SslOptions = new SslClientAuthenticationOptions
             {
-                SslOptions = new System.Net.Security.SslClientAuthenticationOptions
-                {
-                    RemoteCertificateValidationCallback = (_, _, _, _) => true
-                }
+                // The daemon offers only TLS 1.3. Which key exchange is used is up to the TLS
+                // library: OpenSSL 3.5 or newer offers the post-quantum X25519MLKEM768 first.
+                EnabledSslProtocols = SslProtocols.Tls13,
+                RemoteCertificateValidationCallback = policy.Validate
             };
         }
 
-        var channel = GrpcChannel.ForAddress(daemonAddress, channelOptions);
+        var channel = GrpcChannel.ForAddress(daemonAddress, new GrpcChannelOptions
+        {
+            HttpHandler = handler,
+            DisposeHttpClient = true
+        });
         var client = new DaemonService.DaemonServiceClient(channel);
         return new DaemonGrpcClient(client, channel);
     }

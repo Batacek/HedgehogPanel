@@ -40,6 +40,8 @@ public class DaemonWireTests : IAsyncLifetime
         {
             Daemon = new DaemonConfig
             {
+                // The fake daemon serves plain HTTP/2; the TLS tests have a daemon of their own.
+                UseTls = false,
                 RequestTimeoutSeconds = timeoutSeconds,
                 RetryCount = retryCount,
                 RetryDelayMilliseconds = 10
@@ -47,7 +49,7 @@ public class DaemonWireTests : IAsyncLifetime
         };
         var identity = new Mock<IPanelIdentityProvider>();
         identity.Setup(i => i.PanelUuid).Returns(_panelUuid);
-        return new NodeDaemonService(new DaemonGrpcClientFactory(config), identity.Object, config);
+        return new NodeDaemonService(new DaemonGrpcClientFactory(), identity.Object, config);
     }
 
     private Node Unpaired(int? port = null) =>

@@ -38,6 +38,9 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAs
 
         // The same key as repositories the tests build themselves, so both read each other's daemon tokens.
         Environment.SetEnvironmentVariable("Security__SecretKey", TestSecrets.Key);
+
+        // Endpoint tests replace the daemon service with a mock; pairing without TLS keeps their codes short.
+        Environment.SetEnvironmentVariable("Daemon__UseTls", "false");
     }
 
     /// <summary>

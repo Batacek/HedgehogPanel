@@ -31,4 +31,11 @@ public interface INodeConnectionService
 
     /// <summary>Reads the load on the node's host. Stores nothing.</summary>
     Task<DaemonHealth> GetHealthAsync(Guid nodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Trusts another TLS key for a paired node, given as the fingerprint the daemon prints or as
+    /// the daemon's certificate. The daemon has to present exactly that key, or nothing changes.
+    /// For a daemon whose certificate was replaced, or one that presents its own certificate.
+    /// </summary>
+    Task<NodeConnection> TrustKeyAsync(Guid nodeId, string? fingerprint, string? certificatePem, CancellationToken cancellationToken = default);
 }

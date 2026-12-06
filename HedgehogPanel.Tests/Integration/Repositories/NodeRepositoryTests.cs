@@ -559,6 +559,56 @@ public class NodeRepositoryTests
         Assert.Equal(1, await _repository.CountProtectedTokensAsync());
     }
 
+    // ---------- pinned daemon keys ----------
+
+    [Fact]
+    public async Task SavePairingAsync_StoresThePinnedKey_AndContactsKeepIt()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var node = TestDataBuilder.CreateTestNode("PinnedNode", "192.168.1.80", 50051);
+        await _repository.CreateAsync(node);
+        var paired = node.WithPairing(Guid.NewGuid(), "token-value", "2.0.0", DateTime.UtcNow, keyPin: "pin-of-the-key");
+
+        Assert.True(await _repository.SavePairingAsync(paired));
+        Assert.True(await _repository.SaveDaemonStateAsync(paired.WithContact(NodeStatus.Online, "0.2.0", "2.0.0", DateTime.UtcNow)));
+
+        var retrieved = await _repository.GetByGuidAsync(node.Guid);
+        Assert.Equal("pin-of-the-key", retrieved!.DaemonKeyPin);
+    }
+
+    [Fact]
+    public async Task SaveKeyPinAsync_ReplacesOnlyTheKeyItWasToldAbout()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var node = TestDataBuilder.CreateTestNode("RepinnedNode", "192.168.1.81", 50051);
+        await _repository.CreateAsync(node);
+        await _repository.SavePairingAsync(node.WithPairing(Guid.NewGuid(), "token-value", "2.0.0", DateTime.UtcNow));
+
+        Assert.True(await _repository.SaveKeyPinAsync(node.Guid, "first", replacing: null));
+        Assert.False(await _repository.SaveKeyPinAsync(node.Guid, "from-a-stale-read", replacing: null));
+        Assert.False(await _repository.SaveKeyPinAsync(node.Guid, "from-a-stale-read", replacing: "another"));
+        Assert.True(await _repository.SaveKeyPinAsync(node.Guid, "second", replacing: "first"));
+
+        var retrieved = await _repository.GetByGuidAsync(node.Guid);
+        Assert.Equal("second", retrieved!.DaemonKeyPin);
+    }
+
+    [Fact]
+    public async Task SaveDaemonStateAsync_StoresTheKeyMismatchStatus()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var node = TestDataBuilder.CreateTestNode("MismatchNode", "192.168.1.82", 50051);
+        await _repository.CreateAsync(node);
+        var paired = node.WithPairing(Guid.NewGuid(), "token-value", "2.0.0", DateTime.UtcNow, keyPin: "pin");
+        await _repository.SavePairingAsync(paired);
+
+        Assert.True(await _repository.SaveDaemonStateAsync(paired.WithFailure(NodeStatus.KeyMismatch, "another key")));
+
+        var retrieved = await _repository.GetByGuidAsync(node.Guid);
+        Assert.Equal(NodeStatus.KeyMismatch, retrieved!.Status);
+        Assert.Equal("pin", retrieved.DaemonKeyPin);
+    }
+
     private async Task<Node> PairedNodeAsync(string name, string token)
     {
         var node = TestDataBuilder.CreateTestNode(name, $"10.9.0.{Random.Shared.Next(2, 250)}", 50051);

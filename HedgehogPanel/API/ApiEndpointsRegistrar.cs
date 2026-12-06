@@ -22,6 +22,7 @@ public static class ApiEndpointsRegistrar
         endpoints.MapNodeEndpoints();
         endpoints.MapNodeDaemonEndpoints();
         endpoints.MapAdminEndpoints();
+        endpoints.MapDaemonAuthorityEndpoints();
         endpoints.MapFontEndpoints();
         Logger.Information("API endpoints mapped.");
         return endpoints;

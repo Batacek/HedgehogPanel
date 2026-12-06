@@ -43,6 +43,8 @@ DROP TABLE IF EXISTS user_groups CASCADE;
 DROP TABLE IF EXISTS groups CASCADE;
 DROP TABLE IF EXISTS users CASCADE; 
 DROP TABLE IF EXISTS user_security_events CASCADE;
+DROP TABLE IF EXISTS daemon_certificate_authorities CASCADE;
+DROP TABLE IF EXISTS schema_migrations CASCADE;
 */
 
 -- Users
@@ -91,7 +93,18 @@ CREATE TABLE nodes (
                        last_error TEXT,
                        last_seen TIMESTAMP,
                        created_at TIMESTAMP DEFAULT now(),
-                       CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible'))
+                       daemon_key_pin VARCHAR(64), -- SHA-256 of the daemon's TLS public key, Base64
+                       CONSTRAINT nodes_status_check
+                           CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible', 'KeyMismatch'))
+);
+
+-- Certificate authorities whose certificates the panel accepts from daemons, besides pinned keys
+CREATE TABLE daemon_certificate_authorities (
+                       uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                       name VARCHAR NOT NULL,
+                       certificate TEXT NOT NULL, -- PEM
+                       fingerprint VARCHAR(64) NOT NULL UNIQUE,
+                       created_at TIMESTAMP DEFAULT now()
 );
 
 -- Servers
@@ -193,6 +206,16 @@ CREATE INDEX idx_user_security_events_event_time
 CREATE INDEX idx_user_security_events_actor_time
     ON user_security_events (actor_user_id, occurred_at_utc DESC);
 
+
+-- The schema version this file describes. The panel applies newer migrations itself, or
+-- `dotnet HedgehogPanel.dll migrate` does with a role that may change the schema.
+CREATE TABLE schema_migrations (
+                       version INT PRIMARY KEY,
+                       description TEXT NOT NULL,
+                       applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO schema_migrations (version, description)
+VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
