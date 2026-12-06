@@ -121,6 +121,13 @@ public class SecurityConfig
     /// <summary>Where the secret key is kept when <see cref="SecretKey"/> is empty; created on first start.</summary>
     public string SecretKeyFile { get; set; } = "data/secret-key";
 
+    /// <summary>
+    /// Where the keys that protect session cookies and antiforgery tokens are kept, so sessions
+    /// survive a restart. Apart from <c>data/</c> on purpose: whoever has them can forge a session,
+    /// and they need no backup, since losing them only signs everyone out.
+    /// </summary>
+    public string DataProtectionKeysPath { get; set; } = "keys";
+
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
     public PasswordConfig Passwords { get; set; } = new();
