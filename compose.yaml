@@ -76,6 +76,8 @@ services:
       - "127.0.0.1:${PANEL_PORT:-5050}:5050"
     volumes:
       - panel-data:/app/data
+      # The keys that protect sessions. Not part of backups: losing them only signs everyone out.
+      - panel-keys:/app/keys
       - panel-logs:/app/logs
 
 networks:
@@ -88,4 +90,5 @@ networks:
 volumes:
   db-data:
   panel-data:
+  panel-keys:
   panel-logs:

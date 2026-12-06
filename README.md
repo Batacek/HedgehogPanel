@@ -33,7 +33,7 @@ Hedgehog Panel consists of two main components:
 2. `docker compose up -d --build`. The `migrate` service brings the database schema up to date first, then the panel starts.
 3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
 
-Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on.
+Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on. `panel-keys` holds the keys that protect sessions, so nobody is signed out when the container is replaced. Leave it out of backups: anyone who has those keys can forge a session, and losing them only signs everyone out.
 
 `HedgehogPanel/.env.example` is for running the panel without Docker (`dotnet run`).
 
@@ -137,6 +137,8 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 | `Security__Cors__AllowedOrigins__0`, `__1`, … | none | Origins allowed when CORS is enabled, for example `https://tools.example.com` |
 
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
+
+The keys that protect the session cookie and the antiforgery tokens are kept in `Security__DataProtectionKeysPath` (`keys` next to the panel by default, readable only by the panel's account), so sessions survive a restart. Whoever has them can forge a session, so keep that directory out of backups and shared storage; deleting it signs everyone out. ASP.NET Core warns at startup that the keys are not encrypted: a key to encrypt them would have to be stored next to them, so the directory's permissions protect them instead.
 
 ### Request limits
 

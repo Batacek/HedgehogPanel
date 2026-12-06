@@ -16,9 +16,10 @@ WORKDIR /app
 COPY --from=build /app .
 
 # data/ holds the panel identity, the secret key, the setup code and the optional password
-# pepper; logs/ the log files. Both belong on volumes. The panel runs as the image's
-# unprivileged "app" user.
-RUN mkdir -p /app/data /app/logs && chown -R app:app /app/data /app/logs
+# pepper; keys/ the keys that protect sessions; logs/ the log files. All belong on volumes.
+# keys/ is readable by the panel only. The panel runs as the image's unprivileged "app" user.
+RUN mkdir -p /app/data /app/logs /app/keys && chown -R app:app /app/data /app/logs /app/keys \
+    && chmod 700 /app/keys
 USER app
 
 ENV ASPNETCORE_ENVIRONMENT=Production
