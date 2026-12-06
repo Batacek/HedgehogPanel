@@ -47,6 +47,7 @@ public static class NodeEndpoints
                         // Judged here so the browser does not have to repeat the version rules;
                         // null until a daemon has reported a protocol version.
                         compatibility = node.ProtocolVersion == null ? null : DaemonProtocol.Evaluate(node.ProtocolVersion).ToString(),
+                        keyFingerprint = node.DaemonKeyPin == null ? null : DaemonKeys.Fingerprint(node.DaemonKeyPin),
                         lastError = node.LastError,
                         lastSeen = node.LastSeen,
                         createdAt = node.CreatedAt
