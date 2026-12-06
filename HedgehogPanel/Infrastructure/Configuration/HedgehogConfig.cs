@@ -171,7 +171,15 @@ public class HttpsConfig
 public class RateLimitConfig
 {
     public bool Enabled { get; set; } = true;
+
+    /// <summary>Requests per minute from one address, for everything except the panel's static files.</summary>
     public int RequestsPerMinute { get; set; } = 120;
+
+    /// <summary>
+    /// Requests per minute from one address for files in the panel's web root: scripts, styles,
+    /// images and pages. One page load fetches about twenty.
+    /// </summary>
+    public int StaticFilesPerMinute { get; set; } = 600;
 }
 
 /// <summary>
