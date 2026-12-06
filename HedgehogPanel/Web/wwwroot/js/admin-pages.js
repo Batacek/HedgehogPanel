@@ -988,7 +988,181 @@ const AdminSettingsPage = ({
   }), t("admin.settings.saved")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     onClick: save
-  }, t("btn.save"))));
+  }, t("btn.save"))), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+};
+
+/* Certificate authorities whose certificates the panel accepts from daemons, besides pinned keys.
+   Saved on their own, straight away, unlike the settings above. */
+const DaemonAuthoritiesCard = () => {
+  const t = useT();
+  const h = React.createElement;
+  const [items, setItems] = React.useState([]);
+  const [name, setName] = React.useState("");
+  const [pem, setPem] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState(null);
+  const load = React.useCallback(async () => {
+    const res = await window.__hh_api("/api/admin/daemon-authorities").catch(() => null);
+    if (res && res.ok) setItems(await res.json());
+  }, []);
+  React.useEffect(() => {
+    load();
+  }, [load]);
+  const flash = (tone, text) => {
+    setNote({
+      tone,
+      text
+    });
+    setTimeout(() => setNote(null), 5000);
+  };
+  const pickFile = e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPem(String(reader.result || ""));
+      if (!name) setName(file.name.replace(/\.(pem|crt|cer)$/i, ""));
+    };
+    reader.readAsText(file);
+  };
+  const add = async e => {
+    e.preventDefault();
+    if (busy) return;
+    if (!name.trim() || !pem.trim()) {
+      flash("danger", t("admin.ca.required"));
+      return;
+    }
+    if (pem.includes("PRIVATE KEY")) {
+      flash("danger", t("node.trust.private_key"));
+      return;
+    }
+    setBusy(true);
+    const res = await window.__hh_api("/api/admin/daemon-authorities", {
+      method: "POST",
+      body: JSON.stringify({
+        name: name.trim(),
+        certificate: pem
+      })
+    }).catch(() => null);
+    setBusy(false);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      setName("");
+      setPem("");
+      flash("success", t("admin.ca.added"));
+      load();
+    } else {
+      flash("danger", data.error || t("admin.groups.action_failed", "The action failed."));
+    }
+  };
+  const remove = async item => {
+    if (!window.confirm(t("admin.ca.remove_confirm").replace("{name}", item.name))) return;
+    const res = await window.__hh_api(`/api/admin/daemon-authorities/${encodeURIComponent(item.id)}`, {
+      method: "DELETE"
+    }).catch(() => null);
+    if (res && res.ok) flash("success", t("admin.ca.removed"));else flash("danger", t("admin.groups.action_failed", "The action failed."));
+    load();
+  };
+  return h("div", {
+    className: "card",
+    style: {
+      marginTop: 16
+    }
+  }, h("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("admin.ca.title")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.ca.h")), note && h("div", {
+    className: "note " + note.tone,
+    style: {
+      marginBottom: 12
+    }
+  }, note.text), items.length === 0 ? h("p", {
+    style: {
+      fontSize: 13,
+      color: "var(--text-mute)"
+    }
+  }, t("admin.ca.empty")) : h("table", {
+    className: "table",
+    style: {
+      marginBottom: 12
+    }
+  }, h("thead", null, h("tr", null, h("th", null, t("admin.ca.name")), h("th", null, t("admin.ca.subject")), h("th", null, t("admin.ca.expires")), h("th", null))), h("tbody", null, items.map(item => h("tr", {
+    key: item.id
+  }, h("td", null, h("div", {
+    className: "stack"
+  }, h("strong", {
+    style: {
+      fontWeight: 600
+    }
+  }, item.name), h("span", {
+    className: "sub mono",
+    style: {
+      wordBreak: "break-all"
+    }
+  }, item.fingerprint))), h("td", {
+    className: "mono",
+    style: {
+      fontSize: 12
+    }
+  }, item.subject), h("td", {
+    className: "mono"
+  }, item.notAfter ? new Date(item.notAfter).toISOString().slice(0, 10) : "—"), h("td", {
+    className: "actions"
+  }, h("button", {
+    className: "btn ghost sm",
+    onClick: () => remove(item),
+    title: t("admin.ca.remove"),
+    "aria-label": t("admin.ca.remove")
+  }, h(Icon, {
+    name: "trash",
+    size: 14
+  }))))))), h("form", {
+    onSubmit: add,
+    className: "form-grid"
+  }, h("div", {
+    className: "field"
+  }, h("label", null, t("admin.ca.name")), h("input", {
+    className: "input",
+    value: name,
+    maxLength: 100,
+    onChange: e => setName(e.target.value)
+  })), h("div", {
+    className: "field"
+  }, h("label", null, t("admin.ca.file")), h("input", {
+    className: "input",
+    type: "file",
+    accept: ".pem,.crt,.cer,application/x-pem-file",
+    onChange: pickFile
+  })), h("div", {
+    className: "field full"
+  }, h("label", null, t("admin.ca.pem")), h("textarea", {
+    className: "input mono",
+    rows: "5",
+    value: pem,
+    onChange: e => setPem(e.target.value),
+    placeholder: "-----BEGIN CERTIFICATE-----",
+    spellCheck: false
+  }), h("span", {
+    className: "help"
+  }, t("admin.ca.pem.h"))), h("div", {
+    className: "full",
+    style: {
+      display: "flex",
+      justifyContent: "flex-end"
+    }
+  }, h("button", {
+    className: "btn primary",
+    type: "submit",
+    disabled: busy
+  }, t("admin.ca.add")))));
 };
 Object.assign(window, {
   AdminUsersPage,

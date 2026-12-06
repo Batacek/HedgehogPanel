@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Set up · Hedgehog Panel</title>
+  <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/inter-latin-ext.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/html/css/login.css">
+</head>
+<body>
+  <div class="login-stage">
+    <!-- Left decorative column, as on the sign-in page -->
+    <div class="login-poster">
+      <div class="poster-head">
+        <span class="brand-mark" aria-hidden="true">🦔</span>
+        <h1>Hedgehog Panel</h1>
+        <div class="lang-switch">
+          <button class="lang-btn active" data-lang="en">EN</button>
+          <button class="lang-btn" data-lang="cs">CS</button>
+        </div>
+      </div>
+
+      <div class="poster-body">
+        <p class="login-wordmark">hedgehog<span class="dot"></span></p>
+        <p class="login-tagline" id="lbl-tagline">Let's get you set up.</p>
+        <p class="login-subline" id="lbl-subline">Create the administrator account that manages this panel.</p>
+        <div class="login-spikes" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </div>
+
+      <div class="poster-foot">Hedgehog Panel · Batacek.eu</div>
+    </div>
+
+    <!-- Right column: one step at a time -->
+    <div class="login-form-wrap">
+      <div class="login-card">
+        <h3 id="lbl-heading">Set up the panel</h3>
+        <p class="sub" id="lbl-sub">No administrator exists yet. Create the first one.</p>
+
+        <!-- Step 1: start the setup (with the code once the open window has passed) -->
+        <form id="start-form" class="setup-step" novalidate hidden>
+          <div id="start-notice" class="notice warn" role="status"></div>
+          <div class="field" id="code-field" hidden>
+            <label for="code" id="lbl-code">Setup code</label>
+            <input class="input" id="code" name="code" type="text" autocomplete="one-time-code"
+                   autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" />
+          </div>
+          <div id="start-error" class="error-msg" role="alert"></div>
+          <button class="btn primary" type="submit" id="lbl-start">Start setup</button>
+        </form>
+
+        <!-- Another browser holds the setup -->
+        <div id="elsewhere" class="setup-step notice warn" role="status" hidden></div>
+
+        <!-- Step 2: the administrator account -->
+        <form id="account-form" class="setup-step" novalidate hidden>
+          <div class="field">
+            <label for="username" id="lbl-username">Username</label>
+            <input class="input" id="username" name="username" type="text" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="email" id="lbl-email">E-mail</label>
+            <input class="input" id="email" name="email" type="email" autocomplete="email" required />
+          </div>
+          <div class="field">
+            <label for="password" id="lbl-password">Password</label>
+            <input class="input" id="password" name="password" type="password" autocomplete="new-password" required />
+          </div>
+          <div class="field">
+            <label for="confirm" id="lbl-confirm">Repeat password</label>
+            <input class="input" id="confirm" name="confirm" type="password" autocomplete="new-password" required />
+          </div>
+          <div id="account-error" class="error-msg" role="alert"></div>
+          <button class="btn primary" type="submit" id="lbl-create">Create administrator</button>
+        </form>
+
+        <!-- Done -->
+        <div id="done" class="setup-step" hidden>
+          <div class="notice ok" role="status" id="lbl-done">The administrator account is ready. You can sign in now.</div>
+          <a class="btn primary link-btn" href="/html/login.html" id="lbl-signin">Go to sign in</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const i18n = {
+      en: {
+        title:      'Set up · Hedgehog Panel',
+        tagline:    "Let's get you set up.",
+        subline:    'Create the administrator account that manages this panel.',
+        heading:    'Set up the panel',
+        sub:        'No administrator exists yet. Create the first one.',
+        openNotice: (time) => `For your security, the setup can be started without a code only for a short time after the panel starts: <strong>${time}</strong> left. After that you need the setup code from the panel's console or from the file <code>data/setup-code</code>.`,
+        codeNotice: "Enter the setup code. You find it in the panel's console output or in the file <code>data/setup-code</code> next to the panel.",
+        elsewhere:  'The setup is being completed in another browser. If that is not you, restart the panel; a restart begins a new setup.',
+        code:       'Setup code',
+        start:      'Start setup',
+        username:   'Username',
+        email:      'E-mail',
+        password:   'Password',
+        confirm:    'Repeat password',
+        create:     'Create administrator',
+        done:       'The administrator account is ready. You can sign in now.',
+        signin:     'Go to sign in',
+        errCode:    'Enter the setup code.',
+        errFields:  'Fill in all fields.',
+        errMatch:   'The passwords do not match.',
+        errShort:   'The password must be at least 8 characters long.',
+        errRate:    'Too many attempts. Please wait a moment before trying again.',
+        errServer:  'Server error. Please try again.',
+        errNet:     'Unable to contact the server.',
+      },
+      cs: {
+        title:      'Nastavení · Hedgehog Panel',
+        tagline:    'Pojďme panel nastavit.',
+        subline:    'Vytvořte účet administrátora, který bude panel spravovat.',
+        heading:    'Nastavení panelu',
+        sub:        'Zatím neexistuje žádný administrátor. Vytvořte prvního.',
+        openNotice: (time) => `Kvůli bezpečnosti jde nastavení spustit bez kódu jen krátce po startu panelu: zbývá <strong>${time}</strong>. Potom budete potřebovat kód z konzole panelu nebo ze souboru <code>data/setup-code</code>.`,
+        codeNotice: 'Zadejte kód pro nastavení. Najdete ho ve výpisu konzole panelu nebo v souboru <code>data/setup-code</code> vedle panelu.',
+        elsewhere:  'Nastavení právě dokončuje jiný prohlížeč. Pokud to nejste vy, restartujte panel; restart začne nové nastavení.',
+        code:       'Kód pro nastavení',
+        start:      'Spustit nastavení',
+        username:   'Uživatelské jméno',
+        email:      'E-mail',
+        password:   'Heslo',
+        confirm:    'Heslo znovu',
+        create:     'Vytvořit administrátora',
+        done:       'Účet administrátora je připravený. Teď se můžete přihlásit.',
+        signin:     'Přejít na přihlášení',
+        errCode:    'Zadejte kód pro nastavení.',
+        errFields:  'Vyplňte všechna pole.',
+        errMatch:   'Hesla se neshodují.',
+        errShort:   'Heslo musí mít alespoň 8 znaků.',
+        errRate:    'Příliš mnoho pokusů. Chvíli počkejte a zkuste to znovu.',
+        errServer:  'Chyba serveru. Zkuste to prosím znovu.',
+        errNet:     'Nelze se spojit se serverem.',
+      }
+    };
+
+    (function () {
+      let lang = 'en';
+      try { lang = localStorage.getItem('hp-lang') || 'en'; } catch (e) { /* storage blocked */ }
+      if (!i18n[lang]) lang = 'en';
+
+      let status = null;
+      let secondsLeft = null;
+      let countdown = null;
+
+      const $ = (id) => document.getElementById(id);
+      const t = () => i18n[lang];
+
+      function mmss(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
+
+      function showError(id, msg) { const el = $(id); el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+
+      function setLang(next) {
+        if (!i18n[next]) return;
+        lang = next;
+        try { localStorage.setItem('hp-lang', next); } catch (e) { /* storage blocked */ }
+        const tr = t();
+        document.title = tr.title;
+        $('lbl-tagline').textContent = tr.tagline;
+        $('lbl-subline').textContent = tr.subline;
+        $('lbl-heading').textContent = tr.heading;
+        $('lbl-sub').textContent = tr.sub;
+        $('lbl-code').textContent = tr.code;
+        $('lbl-start').textContent = tr.start;
+        $('lbl-username').textContent = tr.username;
+        $('lbl-email').textContent = tr.email;
+        $('lbl-password').textContent = tr.password;
+        $('lbl-confirm').textContent = tr.confirm;
+        $('lbl-create').textContent = tr.create;
+        $('lbl-done').textContent = tr.done;
+        $('lbl-signin').textContent = tr.signin;
+        document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === next));
+        render();
+      }
+
+      function xsrf() {
+        return document.cookie.split('; ').find(r => r.startsWith('XSRF-TOKEN='))?.split('=').slice(1).join('=') || '';
+      }
+
+      async function post(url, body) {
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': xsrf() },
+          credentials: 'same-origin',
+          body: JSON.stringify(body)
+        });
+      }
+
+      function show(step) {
+        ['start-form', 'elsewhere', 'account-form', 'done'].forEach(id => { $(id).hidden = id !== step; });
+      }
+
+      function render() {
+        if (!status) return;
+        if (!status.required) { if ($('done').hidden) window.location.replace('/html/login.html'); return; }
+        if (status.yours) { show('account-form'); return; }
+        if (status.inProgressElsewhere) { $('elsewhere').textContent = t().elsewhere; show('elsewhere'); return; }
+
+        show('start-form');
+        $('code-field').hidden = !status.codeRequired;
+        $('start-notice').innerHTML = status.codeRequired ? t().codeNotice : t().openNotice(mmss(secondsLeft));
+      }
+
+      function startCountdown() {
+        clearInterval(countdown);
+        secondsLeft = status && !status.codeRequired ? status.openSecondsLeft : null;
+        if (secondsLeft == null) return;
+        countdown = setInterval(() => {
+          secondsLeft -= 1;
+          if (secondsLeft <= 0) { clearInterval(countdown); refresh(); return; }
+          render();
+        }, 1000);
+      }
+
+      async function refresh() {
+        try {
+          const res = await fetch('/api/setup/status', { credentials: 'same-origin' });
+          status = await res.json();
+          startCountdown();
+          render();
+        } catch (e) {
+          show('start-form');
+          showError('start-error', t().errNet);
+        }
+      }
+
+      $('start-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showError('start-error', '');
+        const code = $('code').value.trim();
+        if (status && status.codeRequired && !code) { showError('start-error', t().errCode); return; }
+        try {
+          const res = await post('/api/setup/start', { code: code || null });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) { status = data; startCountdown(); render(); return; }
+          if (res.status === 404) { window.location.replace('/html/login.html'); return; }
+          if (res.status === 409) { await refresh(); return; }
+          if (res.status === 429) { showError('start-error', t().errRate); return; }
+          if (data.codeRequired && status) { status.codeRequired = true; clearInterval(countdown); render(); }
+          showError('start-error', data.error || t().errServer);
+        } catch (err) {
+          showError('start-error', t().errNet);
+        }
+      });
+
+      $('account-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showError('account-error', '');
+        const username = $('username').value.trim();
+        const email = $('email').value.trim();
+        const password = $('password').value;
+        if (!username || !email || !password) { showError('account-error', t().errFields); return; }
+        if (password.length < 8) { showError('account-error', t().errShort); return; }
+        if (password !== $('confirm').value) { showError('account-error', t().errMatch); return; }
+        try {
+          const res = await post('/api/setup/complete', { username, email, password });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) { clearInterval(countdown); show('done'); return; }
+          if (res.status === 404) { window.location.replace('/html/login.html'); return; }
+          if (res.status === 429) { showError('account-error', t().errRate); return; }
+          showError('account-error', data.error || t().errServer);
+          if (res.status === 409 && !data.error?.includes('exists')) await refresh();
+        } catch (err) {
+          showError('account-error', t().errNet);
+        }
+      });
+
+      document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('.lang-btn').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+        setLang(lang);
+        refresh();
+      });
+    })();
+  </script>
+</body>
+</html>

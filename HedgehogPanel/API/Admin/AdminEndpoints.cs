@@ -78,25 +78,16 @@ public static class AdminEndpoints
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
-            // Validate username format/length (align with login rules)
-            if (req.Username.Trim().Length > 64)
-                return Results.BadRequest(new { error = "Username must not exceed 64 characters." });
-            
-            foreach (var ch in req.Username.Trim())
-            {
-                if (!(char.IsLetterOrDigit(ch) || ch == '.' || ch == '_' || ch == '-'))
-                {
-                    return Results.BadRequest(new { error = "Username can only contain letters, digits, dots, underscores, and hyphens." });
-                }
-            }
-            
-            // Validate password strength
-            if (req.Password.Length < 8)
-                return Results.BadRequest(new { error = "Password must be at least 8 characters long." });
-            
-            if (req.Password.Length > 256)
-                return Results.BadRequest(new { error = "Password must not exceed 256 characters." });
-            
+            // The same rules the login form and the first-run setup apply.
+            var usernameProblem = UsernamePolicy.Check(req.Username);
+            if (usernameProblem != null)
+                return Results.BadRequest(new { error = usernameProblem });
+
+            // The same rules the account service enforces, checked here for a friendly 400.
+            var passwordProblem = PasswordPolicy.Check(req.Password);
+            if (passwordProblem != null)
+                return Results.BadRequest(new { error = passwordProblem });
+
             try
             {
                 var acc = await accountService.CreateAccountAsync(req.Username.Trim(), req.Email.Trim(), req.Password,
@@ -128,11 +119,8 @@ public static class AdminEndpoints
                 Logger.Warning(ex, "Constraint violation creating user {Username}", req.Username);
                 return Results.Conflict(new { error = "A user with the same username or email already exists." });
             }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Failed to create user {Username}", req.Username);
-                return Results.BadRequest(new { error = ex.Message });
-            }
+            // Anything else goes to the global exception handler, which logs it and answers
+            // with a generic message instead of the exception's own text.
         }).RequireAuthorization();
 
         group.MapDelete("/users/{username}", async (HttpContext ctx, string username, IAccountService accountService, IDataProvider dataProvider) =>
@@ -224,20 +212,14 @@ public static class AdminEndpoints
                 if (acc is null) return Results.BadRequest(new { error = "Owner username not found." });
                 ownerUserGuid = acc.Guid;
             }
-            try
+            // A failure goes to the global exception handler, which logs it and answers with a
+            // generic message instead of the exception's own text.
+            var server = await serverService.CreateServerAsync(req.Name.Trim(), "", 22);
+            if (ownerUserGuid.HasValue)
             {
-                var server = await serverService.CreateServerAsync(req.Name.Trim(), "", 22);
-                if (ownerUserGuid.HasValue)
-                {
-                    await serverService.AssignServerToUserAsync(server.Guid, ownerUserGuid.Value);
-                }
-                return Results.Ok(server);
+                await serverService.AssignServerToUserAsync(server.Guid, ownerUserGuid.Value);
             }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "Failed to create server {Name}", req.Name);
-                return Results.BadRequest(new { error = ex.Message });
-            }
+            return Results.Ok(server);
         }).RequireAuthorization();
 
         group.MapDelete("/servers/{id}", async (string id, IServerService serverService, IDataProvider dataProvider) =>
@@ -312,7 +294,8 @@ public static class AdminEndpoints
                     string.IsNullOrWhiteSpace(req.Description) ? null : req.Description!.Trim());
                 return Results.Ok(new { id = created.Guid, name = created.Name, description = created.Description });
             }
-            catch (DuplicateEntityException)
+            // The service checks first; the database constraint catches two requests at once.
+            catch (Exception ex) when (ex is DuplicateEntityException or DatabaseConstraintException)
             {
                 return Results.Conflict(new { error = "A group with the same name already exists." });
             }

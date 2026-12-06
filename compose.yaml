@@ -1,0 +1,91 @@
+# Hedgehog Panel with PostgreSQL. Settings come from .env next to this file; see .env.example.
+#
+#   cp .env.example .env    # then fill it in
+#   docker compose up -d --build
+#
+# The panel listens on 127.0.0.1 only. Put a reverse proxy with TLS in front of it (README,
+# "Running behind a reverse proxy").
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      # The database superuser, for administration only. Used when the database is first created.
+      POSTGRES_USER: ${DB_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:-}
+      # The role the panel connects as, created with only the rights it needs (02-app-role.sh).
+      APP_DB_USER: ${DB_USER}
+      APP_DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Run once, in this order, when the database is first created.
+      - ./create.sql:/docker-entrypoint-initdb.d/01-create.sql:ro
+      - ./deploy/postgres/02-app-role.sh:/docker-entrypoint-initdb.d/02-app-role.sh:ro
+      - ./deploy/postgres/app-role.sql:/deploy/app-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Brings the database schema up to date, then exits. It connects as the database's
+  # administrator, because the panel's own role may not change the schema.
+  migrate:
+    build: .
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSL_MODE: ${DB_SSL_MODE:-}
+      DB_MIGRATION_USER: ${DB_ADMIN_USER:-postgres}
+      DB_MIGRATION_PASSWORD: ${DB_ADMIN_PASSWORD:-}
+
+  panel:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSL_MODE: ${DB_SSL_MODE:-}
+      Server__ListenAddress: 0.0.0.0
+      Server__Port: "5050"
+      Panel__Mode: ${PANEL_MODE:-Production}
+      Setup__RequireCode: "${SETUP_REQUIRE_CODE:-false}"
+      Security__AllowedHosts: "${ALLOWED_HOSTS:-localhost;127.0.0.1;[::1]}"
+      # Connections from the host arrive from this network's gateway. Only processes on this
+      # machine can reach the published port, so the gateway is the reverse proxy.
+      Security__TrustedProxies: "${TRUSTED_PROXIES:-172.30.120.1}"
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-5050}:5050"
+    volumes:
+      - panel-data:/app/data
+      - panel-logs:/app/logs
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed, so TRUSTED_PROXIES can name the gateway. Change both if it clashes with another network.
+        - subnet: ${PANEL_SUBNET:-172.30.120.0/24}
+
+volumes:
+  db-data:
+  panel-data:
+  panel-logs:

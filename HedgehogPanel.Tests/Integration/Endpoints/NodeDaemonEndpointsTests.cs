@@ -49,9 +49,9 @@ public class NodeDaemonEndpointsTests : IClassFixture<FakeDaemonWebApplicationFa
         await _db.CleanDatabaseAsync();
         var node = await SeedNodeAsync("Node-Pair", "10.0.1.1");
         var daemonUuid = Guid.NewGuid();
-        _factory.Daemon.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<CancellationToken>()))
+        _factory.Daemon.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonProbe("2.0.0", ProtocolCompatibility.Full, TimeSpan.FromSeconds(5)));
-        _factory.Daemon.Setup(d => d.RegisterAsync(It.Is<Node>(n => n.Guid == node.Guid), Code, It.IsAny<CancellationToken>()))
+        _factory.Daemon.Setup(d => d.RegisterAsync(It.Is<Node>(n => n.Guid == node.Guid), Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(daemonUuid, IssuedToken));
         var client = await AdminClientAsync("pair_ok");
 
@@ -83,9 +83,9 @@ public class NodeDaemonEndpointsTests : IClassFixture<FakeDaemonWebApplicationFa
     {
         await _db.CleanDatabaseAsync();
         var node = await SeedNodeAsync("Node-Wrong", "10.0.1.2");
-        _factory.Daemon.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<CancellationToken>()))
+        _factory.Daemon.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonProbe("2.0.0", ProtocolCompatibility.Full, TimeSpan.FromSeconds(5)));
-        _factory.Daemon.Setup(d => d.RegisterAsync(It.IsAny<Node>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        _factory.Daemon.Setup(d => d.RegisterAsync(It.IsAny<Node>(), It.IsAny<string>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DaemonException(DaemonFailure.InvalidOneTimeCode, "The one-time code is wrong, expired or already used."));
         var client = await AdminClientAsync("pair_wrong");
 
@@ -234,7 +234,7 @@ public class NodeDaemonEndpointsTests : IClassFixture<FakeDaemonWebApplicationFa
     {
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
         var store = new InMemoryStore(new Mock<ILoggerService>().Object, config);
-        return new NodeRepository(new EndpointTestConnectionFactory(_db.ConnectionString), store, config);
+        return new NodeRepository(new EndpointTestConnectionFactory(_db.ConnectionString), store, config, TestSecrets.Protector());
     }
 
     private async Task<Node> SeedNodeAsync(string name, string ipAddress)

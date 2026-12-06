@@ -7,7 +7,7 @@ namespace HedgehogPanel.Tests.Integration.TestFixtures;
 
 /// <summary>
 /// Resolves the database connection settings for the test run from the project's <c>.env</c>
-/// file (the same file the application uses). Host, port, user, password and the JWT secret are
+/// file (the same file the application uses). Host, port, user and password are
 /// taken verbatim from <c>.env</c>; the database NAME is intentionally suffixed with
 /// <c>_test</c> so the destructive fixture operations (TRUNCATE, schema reset) can never touch
 /// the production database. Values fall back to sensible defaults if <c>.env</c> is missing.
@@ -19,7 +19,6 @@ public static class TestDatabaseConfig
     public static string Username { get; }
     public static string Password { get; }
     public static string Database { get; }
-    public static string JwtSecret { get; }
 
     public static string ConnectionString =>
         $"Host={Host};Port={Port};Username={Username};Password={Password};Database={Database}";
@@ -36,7 +35,6 @@ public static class TestDatabaseConfig
         Port = int.TryParse(Value(env, "DB_PORT", "5432"), out var port) ? port : 5432;
         Username = Value(env, "DB_USER", "postgres");
         Password = Value(env, "DB_PASSWORD", "");
-        JwtSecret = Value(env, "JWT_SECRET", "test-jwt-secret-key-for-integration-tests-0123456789");
 
         var name = Value(env, "DB_NAME", "hedgehogdb");
         Database = name.EndsWith("_test", StringComparison.OrdinalIgnoreCase) ? name : name + "_test";

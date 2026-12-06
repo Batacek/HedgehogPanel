@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Domain.Entities;
@@ -130,5 +131,54 @@ public class InMemoryStoreTests
             _ => throw new InvalidOperationException("loader must not be called"));
 
         Assert.Same(server, result);
+    }
+
+    [Fact]
+    public void Set_BeyondTheLimit_EvictsTheOldestEntries()
+    {
+        var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = true, TtlMinutes = 0, EntityLimit = 10 } };
+        var store = new InMemoryStore(Mock.Of<ILoggerService>(), config);
+        var servers = new System.Collections.Generic.List<Server>();
+        for (var i = 0; i < 25; i++)
+        {
+            var server = NewServer();
+            servers.Add(server);
+            store.Set(server.Guid, server);
+        }
+
+        var kept = servers.Count(s => store.Get<Server>(s.Guid) != null);
+        Assert.InRange(kept, 1, 10);
+        Assert.NotNull(store.Get<Server>(servers[^1].Guid));
+        Assert.Null(store.Get<Server>(servers[0].Guid));
+    }
+
+    [Fact]
+    public void SetRelation_BeyondTheLimit_EvictsTheOldestRelations()
+    {
+        var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = true, TtlMinutes = 0, EntityLimit = 5 } };
+        var store = new InMemoryStore(Mock.Of<ILoggerService>(), config);
+        for (var i = 0; i < 12; i++)
+        {
+            store.SetRelation($"UserServers:{i}", new[] { Guid.NewGuid() });
+        }
+
+        Assert.Empty(store.GetRelation("UserServers:0"));
+        Assert.Single(store.GetRelation("UserServers:11"));
+    }
+
+    [Fact]
+    public void Set_ReplacingAnExistingEntry_EvictsNothing()
+    {
+        var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = true, TtlMinutes = 0, EntityLimit = 2 } };
+        var store = new InMemoryStore(Mock.Of<ILoggerService>(), config);
+        var first = NewServer();
+        var second = NewServer();
+        store.Set(first.Guid, first);
+        store.Set(second.Guid, second);
+
+        store.Set(first.Guid, first);
+
+        Assert.NotNull(store.Get<Server>(first.Guid));
+        Assert.NotNull(store.Get<Server>(second.Guid));
     }
 }

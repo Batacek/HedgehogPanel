@@ -1,0 +1,36 @@
+# Dependency updates. Security updates are switched on in the repository settings; this file
+# adds regular version updates. Dependabot reads it from the default branch.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      grpc:
+        patterns: ["Grpc.*", "Google.Protobuf"]
+      serilog:
+        patterns: ["Serilog*"]
+      tests:
+        patterns: ["xunit*", "Moq", "Microsoft.NET.Test.Sdk", "coverlet.*", "Microsoft.AspNetCore.Mvc.Testing"]
+    ignore:
+      # The panel stays on .NET 10 (LTS); a new major version of these follows a new .NET.
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Serilog.AspNetCore"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    ignore:
+      # Stay on .NET 10 (LTS) images.
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]

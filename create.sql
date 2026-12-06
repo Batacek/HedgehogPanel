@@ -24,12 +24,12 @@
   License:          Apache-2.0 license (Check LICENSE file)
 
   Database Engine:  PostgreSQL
-  Extension Used:   pgcrypto (UUID generation and password hashing)
+  Extension Used:   pgcrypto (UUID generation)
 
 ============================================================================
 */
 
--- Enable pgcrypto extension for UUID generation and hashing
+-- Enable pgcrypto extension for UUID generation
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- Drop tables if they exist to start fresh
@@ -43,6 +43,8 @@ DROP TABLE IF EXISTS user_groups CASCADE;
 DROP TABLE IF EXISTS groups CASCADE;
 DROP TABLE IF EXISTS users CASCADE; 
 DROP TABLE IF EXISTS user_security_events CASCADE;
+DROP TABLE IF EXISTS daemon_certificate_authorities CASCADE;
+DROP TABLE IF EXISTS schema_migrations CASCADE;
 */
 
 -- Users
@@ -53,14 +55,14 @@ CREATE TABLE users (
                        firstname VARCHAR,
                        middlename VARCHAR,
                        lastname VARCHAR,
-                       password_hash VARCHAR NOT NULL, -- Stores bcrypt hashes (via pgcrypto crypt())
+                       password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel, or a locked$ marker for a locked account
                        created_at TIMESTAMP DEFAULT now()
 );
 
 -- Groups
 CREATE TABLE groups (
                         uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                        name VARCHAR NOT NULL,
+                        name VARCHAR NOT NULL UNIQUE, -- looked up by name; "admin" grants the Admin role
                         description TEXT,
                         created_at TIMESTAMP DEFAULT now()
 );
@@ -91,7 +93,18 @@ CREATE TABLE nodes (
                        last_error TEXT,
                        last_seen TIMESTAMP,
                        created_at TIMESTAMP DEFAULT now(),
-                       CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible'))
+                       daemon_key_pin VARCHAR(64), -- SHA-256 of the daemon's TLS public key, Base64
+                       CONSTRAINT nodes_status_check
+                           CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible', 'KeyMismatch'))
+);
+
+-- Certificate authorities whose certificates the panel accepts from daemons, besides pinned keys
+CREATE TABLE daemon_certificate_authorities (
+                       uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                       name VARCHAR NOT NULL,
+                       certificate TEXT NOT NULL, -- PEM
+                       fingerprint VARCHAR(64) NOT NULL UNIQUE,
+                       created_at TIMESTAMP DEFAULT now()
 );
 
 -- Servers
@@ -194,55 +207,21 @@ CREATE INDEX idx_user_security_events_actor_time
     ON user_security_events (actor_user_id, occurred_at_utc DESC);
 
 
--- Insert default users with hashed passwords (using bcrypt)
-INSERT INTO users (username, email, firstname, middlename, lastname, password_hash, created_at)
-VALUES
-    ('admin', 'admin@example.batacek.eu', 'Admin', NULL, 'User', crypt('admin123', gen_salt('bf')), NOW()),
-    ('default_user', 'default@example.batacek.eu', 'Default', NULL, 'User', crypt('user123', gen_salt('bf')), NOW())
-ON CONFLICT (username) DO NOTHING;
+-- The schema version this file describes. The panel applies newer migrations itself, or
+-- `dotnet HedgehogPanel.dll migrate` does with a role that may change the schema.
+CREATE TABLE schema_migrations (
+                       version INT PRIMARY KEY,
+                       description TEXT NOT NULL,
+                       applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO schema_migrations (version, description)
+VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities');
 
--- Check inserted users
-SELECT * FROM users;
-
--- Insert default servers
-INSERT INTO servers (name, description, hostname, daemon_port, created_at)
-VALUES ('Main Server', 'Primary production server', 'main.hedgehog.batacek.eu', 50051, NOW()),
-       ('Backup Server', 'Backup and redundancy server', 'backup.hedgehog.batacek.eu', 50051, NOW()),
-       ('Development Server', 'Development and testing environment', 'dev.hedgehog.batacek.eu', 50051, NOW());
-
--- Assign servers to admin user (using subquery to get admin's UUID)
-INSERT INTO server_owners (server_uuid, user_uuid, group_uuid)
-SELECT s.uuid, u.uuid, NULL
-FROM servers s
-         CROSS JOIN users u
-WHERE u.username = 'admin';
-
--- Check inserted servers and their ownership
-SELECT s.name, u.username, s.description
-FROM servers s
-         JOIN server_owners so ON s.uuid = so.server_uuid
-         JOIN users u ON so.user_uuid = u.uuid;
-
--- Insert default groups
+-- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
 VALUES ('admin', 'Administrators', NOW()),
        ('default', 'Default users', NOW());
 
--- Add users to their respective groups
-INSERT INTO user_groups (user_uuid, group_uuid, priority)
-SELECT u.uuid, g.uuid, 100
-FROM users u, groups g
-WHERE u.username = 'admin' AND g.name = 'admin';
-
-INSERT INTO user_groups (user_uuid, group_uuid, priority)
-SELECT u.uuid, g.uuid, 0
-FROM users u, groups g
-WHERE u.username = 'default_user' AND g.name = 'default';
-
--- Check inserted groups and memberships
-SELECT name, description FROM groups;
-SELECT u.username, g.name AS group_name, ug.priority
-FROM user_groups ug
-JOIN users u ON ug.user_uuid = u.uuid
-JOIN groups g ON ug.group_uuid = g.uuid
-ORDER BY u.username, ug.priority DESC;
+-- No accounts or servers are seeded here. A production panel asks for its first
+-- administrator in the first-run setup; a demo panel creates the demo accounts and
+-- sample servers itself when it starts (see DefaultAccounts in the panel).

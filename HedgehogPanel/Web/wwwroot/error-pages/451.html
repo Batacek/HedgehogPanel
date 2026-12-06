@@ -5,56 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>451 · Unavailable For Legal Reasons · Hedgehog Panel</title>
   <link rel="stylesheet" href="/html/error-pages/css/error.css" />
-  <style>
-    :root { --err-accent: oklch(0.72 0.12 75); }
-
-    /* 451 — scales of justice tipping: "blocked for legal reasons" */
-    .glyph-451 .post {
-      position: absolute; left: 50%; top: 30px;
-      transform: translateX(-50%);
-      width: 6px; height: 62px;
-      background: var(--err-accent);
-      border-radius: 3px;
-    }
-    .glyph-451 .base {
-      position: absolute; left: 50%; bottom: 20px;
-      transform: translateX(-50%);
-      width: 46px; height: 6px;
-      background: var(--err-accent);
-      border-radius: 3px;
-    }
-    .glyph-451 .knob {
-      position: absolute; left: 50%; top: 24px;
-      transform: translateX(-50%);
-      width: 12px; height: 12px;
-      border-radius: 50%;
-      background: var(--err-accent);
-    }
-    .glyph-451 .scale {
-      position: absolute; left: 50%; top: 36px;
-      transform-origin: top center;
-      animation: tilt451 4.5s ease-in-out infinite;
-    }
-    .glyph-451 .beam {
-      position: absolute; left: -42px; top: 0;
-      width: 84px; height: 5px;
-      background: var(--err-accent);
-      border-radius: 3px;
-    }
-    .glyph-451 .pan {
-      position: absolute; top: 5px;
-      width: 30px; height: 15px;
-      border: 4px solid var(--err-accent);
-      border-top: 0;
-      border-radius: 0 0 40px 40px;
-    }
-    .glyph-451 .pan.l { left: -41px; }
-    .glyph-451 .pan.r { left: 11px; }
-    @keyframes tilt451 {
-      0%,100% { transform: translateX(-50%) rotate(7deg); }
-      50% { transform: translateX(-50%) rotate(-7deg); }
-    }
-  </style>
+  <link rel="stylesheet" href="/html/error-pages/css/451.css" />
 </head>
 <body>
   <main class="err-wrap">

@@ -89,7 +89,8 @@ public class AccountLockoutService : IAccountLockoutService
 
     private DateTimeOffset? LockedUntil(string key)
     {
-        var info = GetInfo(key);
+        // Checking stores nothing, so probing many usernames does not fill the cache.
+        if (!_cache.TryGetValue(key, out LockoutInfo? info) || info is null) return null;
         CleanupWindow(info);
         if (info.LockedUntil is { } until && until > DateTimeOffset.UtcNow)
         {

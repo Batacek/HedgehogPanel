@@ -187,7 +187,7 @@ const App = () => {
         color: "var(--text-mute)",
         fontSize: 13
       }
-    }, "Loading\u2026"), /*#__PURE__*/React.createElement("style", null, "@keyframes spin { to { transform: rotate(360deg); } }"));
+    }, "Loading\u2026"));
   }
 
   /* Build breadcrumbs based on active page. */
@@ -229,7 +229,10 @@ const App = () => {
     crumbs: crumbs,
     user: user,
     onNav: nav
-  }), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
+  }), window.CURRENT_USER?.mode === "Demo" && /*#__PURE__*/React.createElement("div", {
+    className: "demo-banner",
+    role: "status"
+  }, t("demo.banner")), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
     user: user,
     onNav: nav,
     onOpenServer: openServer

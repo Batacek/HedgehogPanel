@@ -1,0 +1,24 @@
+    :root { --err-accent: oklch(0.74 0.13 95); }
+
+    /* 402 — a stack of coins: "payment required" */
+    .glyph-402 .stack { position: absolute; left: 35px; top: 30px; width: 50px; height: 60px; animation: bob402 3s ease-in-out infinite; }
+    .glyph-402 .disc {
+      position: absolute;
+      left: 0; width: 50px; height: 17px;
+      border: 3px solid var(--err-accent);
+      border-radius: 50%;
+      background: color-mix(in oklab, var(--err-accent) 16%, transparent);
+    }
+    .glyph-402 .d1 { top: 40px; }
+    .glyph-402 .d2 { top: 24px; }
+    .glyph-402 .face {
+      top: 8px;
+      display: grid; place-items: center;
+      font-weight: 800; font-size: 13px; line-height: 1;
+      color: var(--err-accent);
+    }
+    @keyframes bob402 {
+      0%,100% { transform: translateY(0); }
+      50% { transform: translateY(-7px); }
+    }
+  

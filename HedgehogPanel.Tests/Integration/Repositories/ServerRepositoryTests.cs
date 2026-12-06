@@ -33,7 +33,7 @@ public class ServerRepositoryTests
 
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
         var store = new InMemoryStore(new Mock<ILoggerService>().Object, config);
-        _nodeRepository = new NodeRepository(connectionFactory, store, config);
+        _nodeRepository = new NodeRepository(connectionFactory, store, config, TestSecrets.Protector());
     }
 
     [Fact]

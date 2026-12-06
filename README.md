@@ -2,7 +2,7 @@
 
 [![License: Apache](https://img.shields.io/badge/License-Apache%202.0-yellow.svg)](https://opensource.org/licenses/Apache-2-0)
 ![C#](https://img.shields.io/badge/C%23-239120?logo=c-sharp&logoColor=white)
-![.NET](https://img.shields.io/badge/.NET-8-blue)
+![.NET](https://img.shields.io/badge/.NET-10-blue)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?logo=postgresql&logoColor=white)
  ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white) ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 
@@ -19,19 +19,160 @@ Hedgehog Panel consists of two main components:
 
 | Component | Language / Framework |
 |-----------|----------------------|
-| Backend   | C# (.NET 8)          |
+| Backend   | C# (.NET 10)         |
 | Daemon    | Rust                 |
 | Frontend  | HTML/CSS/JS          |
 | Database  | PostgreSQL           |
+
+---
+## Running with Docker
+
+`compose.yaml` runs the panel and PostgreSQL. The panel listens on `127.0.0.1` only, for a reverse proxy on the same machine.
+
+1. `cp .env.example .env` and fill it in: passwords (for example `openssl rand -base64 32`) and `ALLOWED_HOSTS`, the host name people will use.
+2. `docker compose up -d --build`. The `migrate` service brings the database schema up to date first, then the panel starts.
+3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
+
+Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on.
+
+`HedgehogPanel/.env.example` is for running the panel without Docker (`dotnet run`).
+
+### Running behind a reverse proxy
+
+The proxy terminates TLS and passes the client's address and scheme on. For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5050;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+The panel believes those headers only from proxies it trusts. Without that, every client shares the proxy's address: one client can use up the login limit for everyone, and the audit log records the proxy. The panel also cannot tell that the request was HTTPS, so it sends no HSTS.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__TrustedProxies` | empty | Proxy addresses or CIDR networks, separated by semicolons. Empty trusts only a proxy on the same machine talking over loopback |
+| `Security__Https__Hsts` | `true` | Send `Strict-Transport-Security` on HTTPS responses (not in Development, never for localhost) |
+| `Security__Https__HstsMaxAgeDays` | `365` | How long browsers remember to use only HTTPS |
+| `Security__Https__RedirectToHttps` | `false` | Redirect plain HTTP to HTTPS on port 443. Usually the proxy does this |
+
+With `compose.yaml`, a proxy on the host reaches the panel from the gateway of the containers' network, so `TRUSTED_PROXIES` is that gateway (`172.30.120.1`, matching `PANEL_SUBNET`). That is safe because the port is published on `127.0.0.1` only. If you publish it on all interfaces, do not trust the gateway: every connection would come from it.
+
+### Database
+
+On a new database, `compose.yaml` creates two roles: `DB_ADMIN_USER`, the superuser, for administration only, and `DB_USER`, which the panel connects as and which can only read and change rows (`deploy/postgres/app-role.sql`).
+
+A database created before this has only one role, the superuser, and the panel keeps using it until you switch:
+
+1. Update and recreate the containers: `docker compose down` and `docker compose up -d --build`. The containers' network now has a fixed subnet, which needs the `down`; the volumes and their data stay.
+2. Create the panel's role, as the existing superuser:
+   ```sh
+   docker compose exec -T db psql -U <current DB_USER> -d <DB_NAME> \
+     -v app_user=hedgehog_app -v app_password='<new password>' -f /deploy/app-role.sql
+   ```
+3. In `.env`, set `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` to the old `DB_USER` and `DB_PASSWORD`, and `DB_USER` and `DB_PASSWORD` to the new role. Then `docker compose up -d`.
+
+### Schema changes
+
+A new version of the panel may change the database schema. The panel records the schema's version in `schema_migrations` and applies what is missing:
+
+- With `compose.yaml`, the `migrate` service does it as `DB_ADMIN_USER` before the panel starts, because the panel's own role may not change the schema.
+- Without Docker, run `dotnet HedgehogPanel.dll migrate` before starting the new version. It connects as `DB_MIGRATION_USER` / `DB_MIGRATION_PASSWORD` when they are set, otherwise as the panel's role.
+- A panel whose role may change the schema, such as a database that still has only the superuser, applies the changes itself at startup. Otherwise it refuses to start and says to run the migration.
+
+Group names are unique in databases created from the current `create.sql`; the panel checks it either way. To add the constraint to an older database, once it has no duplicate names: `ALTER TABLE groups ADD CONSTRAINT groups_name_key UNIQUE (name);`
+
+For a database on another machine, require TLS:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DB_SSL_MODE` | empty (Npgsql's `Prefer`) | `Disable`, `Allow`, `Prefer`, `Require`, `VerifyCA` or `VerifyFull`. `Prefer` silently falls back to plain text |
+| `DB_ROOT_CERT` | empty | CA certificate (PEM) to verify the server with `VerifyCA` or `VerifyFull` |
+
+The panel warns at startup when the database looks remote and TLS is not required. The connection string is built with Npgsql's builder, so any character is safe in the password.
+
+---
+## Production and demo mode
+
+The panel runs in one of two modes, set with `Panel__Mode`:
+
+| Mode | What it means |
+| --- | --- |
+| `Production` | The default. Accounts that still use a public default password (`admin`/`admin123`, `default_user`/`user123`) are locked at startup; they and their data stay, but nobody can sign in with them. A panel without an administrator who can sign in opens the first-run setup. |
+| `Demo` | The default when the panel runs in Development. The panel creates `admin`/`admin123` and `default_user`/`user123` and, on a new database, three sample servers. The sign-in page shows the credentials and the app shows a demo banner. Never make a demo panel reachable by people you do not trust. |
+
+### First-run setup
+
+A production panel without an administrator sends every visitor to `/html/setup.html`, where the first administrator is created.
+
+- **For the first 10 minutes after startup** the setup can be started without a code. The console counts down, and the setup page shows how long is left.
+- **After that, or always with `Setup__RequireCode=true`,** it needs the setup code. The code is printed to the console and written to `data/setup-code`, readable only by the panel's account. Five wrong codes replace it with a new one.
+- **Whoever starts the setup reserves it.** Another browser cannot start it until the setup is finished or the reservation has been idle for 10 minutes.
+- **A restart begins a new setup** with a new code and a new 10-minute window. The console log says who started and who completed the setup.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Panel__Mode` | empty | `Production` or `Demo`. Empty means Demo in Development and Production otherwise |
+| `Setup__RequireCode` | `false` | Ask for the setup code from the start, for a panel reachable from the internet before you get to it |
+| `Setup__OpenMinutes` | `10` | How long after startup the setup can be started without a code |
+| `Setup__ReservationMinutes` | `10` | How long a started setup stays reserved without activity |
+| `Setup__CodeFile` | `data/setup-code` | Where the setup code is written |
+
+`create.sql` no longer seeds accounts or servers, only the `admin` and `default` groups.
+
+---
+## Host names and cross-origin access
+
+The panel answers only to the host names it is told about. Out of the box that is the local machine (`localhost`, `127.0.0.1`, `[::1]`), so a panel reached by any other name, for example through a reverse proxy or over Tailscale, refuses every request with `400 Bad Request` until its name is added.
+
+Set both in the `Security` section of `appsettings.json`, or as environment variables:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__AllowedHosts` | `localhost;127.0.0.1;[::1]` | Host names the panel answers to, separated by semicolons, for example `panel.example.com;localhost`. `*` turns the check off and is logged as a warning |
+| `Security__Cors__Enabled` | `false` | Lets pages on other origins call the API. The panel's own pages do not need it |
+| `Security__Cors__AllowedOrigins__0`, `__1`, … | none | Origins allowed when CORS is enabled, for example `https://tools.example.com` |
+
+Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
+
+### Request limits
+
+Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in and the first-run setup have stricter limits of their own.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__RateLimit__Enabled` | `true` | Switches the two limits below off; each address may then make 10,000 requests per minute of each kind |
+| `Security__RateLimit__RequestsPerMinute` | `120` | Requests per minute from one address, except for static files |
+| `Security__RateLimit__StaticFilesPerMinute` | `600` | Requests per minute from one address for static files |
+
+Behind a reverse proxy, the limits see each client's own address only if the proxy is trusted (see [Running behind a reverse proxy](#running-behind-a-reverse-proxy)).
+
+---
+## Passwords
+
+The panel hashes passwords itself with bcrypt; the database only ever sees the hash. Hashes made with older settings, including those written by PostgreSQL's `crypt()` in earlier versions and by the seed data in `create.sql`, keep working and are replaced when their owner next signs in.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Security__Passwords__WorkFactor` | `12` | bcrypt work factor; each step doubles the time a hash takes. Below 10 is refused outside Development |
+| `Security__Passwords__UsePepper` | `false` | Also mixes a secret kept outside the database into every hash, so a copy of the database alone is not enough to guess passwords |
+| `Security__Passwords__Pepper` | empty | The pepper itself, at least 32 bytes. When empty, it is read from the pepper file |
+| `Security__Passwords__PepperFile` | `data/password-pepper` | Where the pepper is kept; created on the first start with the pepper turned on |
+
+> [!WARNING]
+> With the pepper on, **back up the pepper file together with the database.** Without it nobody can sign in, and a new pepper cannot bring the old passwords back. The panel refuses to start rather than lock accounts out: when the pepper is turned off while passwords still depend on it, or when the pepper file is missing while such passwords exist.
 
 ---
 ## Connecting a daemon to the panel
 
 A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
 
-1. **Start the daemon.** A daemon that has no panel paired yet prints a one-time code at startup (`Pairing code: XXXX-XXXX`) and writes it to `./data/pairing-code`. To get a new code, run `hedgehog-daemon pair` in the daemon's directory; any earlier code stops working. A code is valid for 15 minutes and can be used once.
+1. **Start the daemon.** A daemon that has no panel paired yet prints a one-time code at startup (`Pairing code: K7QM-3XRA-5FQ2`) and writes it to `./data/pairing-code`. To get a new code, run `hedgehog-daemon pair` in the daemon's directory; any earlier code stops working. A code is valid for 15 minutes and can be used once.
 2. **Add the node.** Choose *Add node* and enter a name, the address of the machine and the daemon's port (50051 by default).
-3. **Pair it.** The pairing dialog opens right after, or use *Pair* on the node. Enter the code; case and the dash do not matter. The panel checks the daemon's protocol version first, and a daemon it cannot work with is refused before the code is spent.
+3. **Pair it.** The pairing dialog opens right after, or use *Pair* on the node. Enter the whole code, all three parts; case and the dashes do not matter. The panel checks the daemon's TLS key against the third part, and its protocol version, before it sends the code. It sends only the first two parts and pins the key to the node (see [TLS and the daemon's key](#tls-and-the-daemons-key)).
 4. **Check on it.** *Ping* asks the daemon for a handshake, and the node's details show its versions, when it was last seen and the load of its host (CPU, memory, processes, uptime).
 
 Paired nodes are also checked in the background, every 30 seconds by default, so their status stays current.
@@ -44,9 +185,21 @@ Paired nodes are also checked in the background, every 30 seconds by default, so
 | Online | The daemon answered the last check and its protocol works with this panel. |
 | Offline | The daemon could not be reached, did not answer in time, or the node's address is unusable. The error is shown. |
 | Incompatible | The daemon answered, but its protocol version cannot work with this panel. Pairing and reading the load are blocked until the daemon is updated. |
+| Key changed | The daemon presented a different TLS key from the one pinned for the node. The panel sends it nothing until you trust the new key. |
 | Unknown | The daemon failed in some other way, for example it rejected the panel's token. The error is shown. |
 
 A daemon on a different minor protocol version works with limited features, and one on a pre-release protocol gets a warning. Both are marked on the node.
+
+### TLS and the daemon's key
+
+The panel talks to daemons over TLS 1.3 only, with AES-256-GCM or ChaCha20-Poly1305. The key exchange is the hybrid post-quantum `X25519MLKEM768` where the panel's OpenSSL supports it (3.5 or newer, as in the Docker image), and `X25519` otherwise. [SECURITY.md](SECURITY.md) explains what is post-quantum and what is not yet.
+
+A daemon brings its own self-signed certificate, so no certificate authority is involved. Instead, the panel pins the daemon's key: the SHA-256 of its public key, shown as `SHA256:…` in the node's details, the same way the daemon prints it.
+
+- **Pairing.** The third part of the pairing code is an HMAC of the daemon's key, keyed with the first two parts. The panel checks the key it sees against it before it sends anything. Someone between the panel and the daemon does not know the first two parts, so they cannot make a check that matches their own key. A mismatch is refused, and the code is not sent.
+- **Nodes paired before TLS.** The panel pins the key it meets at the first TLS connection and logs a warning. Compare the fingerprint in the node's details with the one the daemon prints at startup.
+- **A changed key.** A daemon that presents another key gets the status *Key changed*, and the panel sends it nothing, not even its token. If the change is expected, for example after `hedgehog-daemon rotate-certificate`, choose *Trust new key*. Then paste the fingerprint the daemon prints, or upload its certificate (`tls-cert.pem`, never the key). The panel connects and pins the key only if the daemon presents exactly that key. Take the fingerprint from the daemon's machine, not from the error message.
+- **Your own certificate authority.** Under *Panel settings → Daemon certificate authorities*, admins can add the certificates of authorities they issue daemon certificates from. A daemon certificate one of them issued for the node's address (as an IP address or DNS name in the certificate) is accepted in place of the pinned key, and the panel pins the new key. Anyone who controls such an authority can vouch for any daemon at an address it names, so add only your own.
 
 ### Configuration
 
@@ -57,7 +210,8 @@ The `Daemon` section of `appsettings.json`, or environment variables written as 
 | `RequestTimeoutSeconds` | `10` | Deadline of every call to a daemon |
 | `RetryCount` | `3` | Retries of a call that failed as unavailable or timed out; pairing is never retried |
 | `RetryDelayMilliseconds` | `200` | Wait before the first retry; each further retry waits longer |
-| `AllowInsecureConnections` | `false` | Skip certificate validation. Only relevant once daemons offer TLS |
+| `UseTls` | `true` | TLS to daemons. Switch it off only for development, against a daemon with `tls_mode = "disabled"`; pairing codes then have two parts |
+| `AllowInsecureConnections` | `false` | Accept any daemon key. For development only: it removes the protection TLS gives |
 | `PollingEnabled` | `true` | Switches the background checks off |
 | `PollIntervalSeconds` | `30` | Pause between rounds of checks |
 | `PollMaxParallelism` | `8` | How many daemons are checked at once |
@@ -68,8 +222,13 @@ A daemon trusts a panel by the token it issued and the panel's UUID, which the p
 
 Keep `data/panel-identity` with the panel (in Docker, on a volume), so that an update does not change the identity.
 
+### The daemon tokens
+
+The token a daemon issued is stored encrypted (AES-256-GCM) in `nodes.daemon_token`, bound to its node, and never sent to the browser. The key is kept outside the database, in `data/secret-key` (created on first start, readable only by the panel's account), or given as `Security__SecretKey` (32 bytes, Base64). Tokens stored in plain text by earlier versions are encrypted at the next start.
+
+Back the key up with the panel identity. A panel that finds encrypted tokens but no key refuses to start rather than create a new key that cannot read them. If the key is lost for good, clear the tokens (`UPDATE nodes SET daemon_token = NULL`) and pair the nodes again.
+
 ### Known limitations
 
-- **No TLS.** The connection between panel and daemon is plain HTTP/2, so use it only on a network you trust, such as a private network or a VPN.
-- **The daemon token is stored unencrypted** in the `nodes.daemon_token` column of the database. It is never sent to the browser. Encrypting it is planned.
+- **The daemon's certificate is not post-quantum.** It is signed with ECDSA P-256; see [SECURITY.md](SECURITY.md).
 - Nodes cannot be edited or deleted from the page yet, only through the API.

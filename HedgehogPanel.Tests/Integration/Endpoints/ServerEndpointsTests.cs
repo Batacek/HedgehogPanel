@@ -89,7 +89,7 @@ public class ServerEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
         var connectionFactory = new EndpointTestConnectionFactory(_db.ConnectionString);
         var config = new HedgehogConfig { Cache = new CacheConfig { Enabled = false } };
         var store = new InMemoryStore(new Mock<ILoggerService>().Object, config);
-        var nodeRepository = new NodeRepository(connectionFactory, store, config);
+        var nodeRepository = new NodeRepository(connectionFactory, store, config, TestSecrets.Protector());
         var node = TestDataBuilder.CreateTestNode("EndpointNode", "192.168.1.60", 50051);
         await nodeRepository.CreateAsync(node);
 

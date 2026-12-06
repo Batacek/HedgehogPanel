@@ -1,0 +1,27 @@
+    :root { --err-accent: oklch(0.64 0.13 145); }
+
+    /* 503 — a power symbol blinking off: "the service is down" */
+    .glyph-503 { animation: pwr503 2.4s ease-in-out infinite; }
+    .glyph-503 .ring {
+      position: absolute; inset: 24px;
+      border: 7px solid var(--err-accent);
+      border-radius: 50%;
+    }
+    .glyph-503 .notch {
+      position: absolute; top: 18px; left: 50%;
+      transform: translateX(-50%);
+      width: 18px; height: 22px;
+      background: var(--panel);
+    }
+    .glyph-503 .stem {
+      position: absolute; top: 22px; left: 50%;
+      transform: translateX(-50%);
+      width: 7px; height: 30px;
+      background: var(--err-accent);
+      border-radius: 4px;
+    }
+    @keyframes pwr503 {
+      0%,100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+  

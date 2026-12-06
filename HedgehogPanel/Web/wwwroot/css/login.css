@@ -283,3 +283,33 @@ button { cursor: pointer; }
   padding: 9px 12px;
   display: none;
 }
+
+/* ── First-run setup (setup.html shares this stylesheet) ── */
+.notice {
+  font-size: 13px; line-height: 1.5;
+  color: var(--text-dim);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.notice strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.notice code {
+  font-family: var(--font-mono);
+  color: var(--text);
+  background: var(--bg-2);
+  padding: 1px 5px; border-radius: 4px;
+}
+.notice.warn {
+  color: oklch(0.86 0.10 80);
+  background: oklch(0.34 0.07 80 / 0.25);
+  border-color: oklch(0.72 0.12 80 / 0.55);
+}
+.notice.ok {
+  color: var(--accent-2);
+  background: var(--accent-bg);
+  border-color: var(--accent-ring);
+}
+/* Author styles such as .field set display, which would otherwise override the hidden attribute. */
+[hidden] { display: none !important; }
+.btn.link-btn { display: block; margin-top: 16px; text-align: center; text-decoration: none; }

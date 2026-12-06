@@ -7,32 +7,56 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Xunit;
 
 namespace HedgehogPanel.Tests.Integration.TestFixtures;
 
 /// <summary>
 /// Boots the real application in-memory against the test PostgreSQL database.
-/// Database/JWT settings and the Development environment are exported as environment
+/// Database settings and the Development environment are exported as environment
 /// variables in the static constructor — before the host is built — because
 /// <c>ConfigLoader</c> reads them directly during startup and the cookie security
 /// policy depends on the environment being Development (so cookies work over HTTP).
 /// </summary>
-public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>
+public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     static HedgehogWebApplicationFactory()
     {
-        // Database credentials and the JWT secret are taken from the project's .env file; the
+        // Database credentials are taken from the project's .env file (see TestDatabaseConfig).
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
         Environment.SetEnvironmentVariable("DB_HOST", TestDatabaseConfig.Host);
         Environment.SetEnvironmentVariable("DB_PORT", TestDatabaseConfig.Port.ToString());
         Environment.SetEnvironmentVariable("DB_USER", TestDatabaseConfig.Username);
         Environment.SetEnvironmentVariable("DB_PASSWORD", TestDatabaseConfig.Password);
         Environment.SetEnvironmentVariable("DB_NAME", TestDatabaseConfig.Database);
-        Environment.SetEnvironmentVariable("JWT_SECRET", TestDatabaseConfig.JwtSecret);
 
         // The background checks would change node status behind the tests' backs.
         Environment.SetEnvironmentVariable("Daemon__PollingEnabled", "false");
+
+        // The lowest bcrypt work factor, accepted in Development only, keeps the many logins fast.
+        Environment.SetEnvironmentVariable("Security__Passwords__WorkFactor", TestPasswords.WorkFactor.ToString());
+
+        // The same key as repositories the tests build themselves, so both read each other's daemon tokens.
+        Environment.SetEnvironmentVariable("Security__SecretKey", TestSecrets.Key);
+
+        // Endpoint tests replace the daemon service with a mock; pairing without TLS keeps their codes short.
+        Environment.SetEnvironmentVariable("Daemon__UseTls", "false");
     }
+
+    /// <summary>
+    /// Starts the application before the class's first test. The test host runs in
+    /// Development, so it is a demo panel and creates the demo accounts and sample servers as
+    /// it starts; starting it here means each test's own database cleanup removes them again,
+    /// instead of the first test of a class finding them.
+    /// </summary>
+    public Task InitializeAsync()
+    {
+        _ = Services;
+        return Task.CompletedTask;
+    }
+
+    // WebApplicationFactory disposes itself; xUnit calls Dispose on class fixtures.
+    Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
 
     /// <summary>When true, antiforgery validation is replaced with a no-op so POST/PUT/DELETE
     /// endpoints can be exercised directly without juggling CSRF tokens.</summary>

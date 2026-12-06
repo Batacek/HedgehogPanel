@@ -3,6 +3,7 @@ using HedgehogPanel.API.Servers;
 using HedgehogPanel.API.Admin;
 using HedgehogPanel.API.Nodes;
 using HedgehogPanel.API.Fonts;
+using HedgehogPanel.API.Setup;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Logging;
 using Microsoft.AspNetCore.Routing;
@@ -14,12 +15,14 @@ public static class ApiEndpointsRegistrar
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(ApiEndpointsRegistrar));
     public static IEndpointRouteBuilder MapApi(this IEndpointRouteBuilder endpoints)
     {
-        Logger.Information("Mapping API endpoints: Auth, Servers, Nodes, Node daemons, Admin and Fonts...");
+        Logger.Information("Mapping API endpoints: Auth, Setup, Servers, Nodes, Node daemons, Admin and Fonts...");
         endpoints.MapAuthEndpoints();
+        endpoints.MapSetupEndpoints();
         endpoints.MapServerEndpoints();
         endpoints.MapNodeEndpoints();
         endpoints.MapNodeDaemonEndpoints();
         endpoints.MapAdminEndpoints();
+        endpoints.MapDaemonAuthorityEndpoints();
         endpoints.MapFontEndpoints();
         Logger.Information("API endpoints mapped.");
         return endpoints;

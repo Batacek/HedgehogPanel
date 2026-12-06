@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
@@ -13,16 +14,19 @@ namespace HedgehogPanel.Tests.Unit.Services;
 public class AccountServiceTests
 {
     private readonly Mock<IAccountRepository> _mockRepo;
+    private readonly Mock<IPasswordHasher> _hasher;
     private readonly AccountService _service;
 
     public AccountServiceTests()
     {
         _mockRepo = new Mock<IAccountRepository>();
-        _service = new AccountService(_mockRepo.Object);
+        _hasher = new Mock<IPasswordHasher>();
+        _hasher.Setup(h => h.Hash(It.IsAny<string>())).Returns<string>(p => "hashed:" + p);
+        _service = new AccountService(_mockRepo.Object, _hasher.Object);
     }
 
     [Fact]
-    public async Task CreateAccountAsync_WithValidInputs_ReturnsCreatedAccount()
+    public async Task CreateAccountAsync_WithValidInputs_StoresTheHashNotThePassword()
     {
         // Arrange
         var username = "testuser";
@@ -37,8 +41,8 @@ public class AccountServiceTests
         Assert.NotNull(result);
         Assert.Equal(username, result.Username);
         Assert.Equal(email, result.Email);
-        _mockRepo.Verify(r => r.CreateAsync(It.Is<Account>(a => 
-            a.Username == username && a.Email == email), password), Times.Once);
+        _mockRepo.Verify(r => r.CreateAsync(It.Is<Account>(a =>
+            a.Username == username && a.Email == email), "hashed:securepass123"), Times.Once);
     }
 
     [Fact]
@@ -48,8 +52,16 @@ public class AccountServiceTests
         _mockRepo.Setup(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>())).ReturnsAsync(false);
 
         // Act & Assert
-        var exception = await Assert.ThrowsAsync<Exception>(() => _service.CreateAccountAsync("user", "mail@hedgehog.batacek.eu", "pass"));
+        var exception = await Assert.ThrowsAsync<Exception>(() => _service.CreateAccountAsync("user", "mail@hedgehog.batacek.eu", "longenough1"));
         Assert.Equal("Failed to create account", exception.Message);
+    }
+
+    [Fact]
+    public async Task CreateAccountAsync_WithTooShortPassword_IsRefused()
+    {
+        // Act & Assert
+        await Assert.ThrowsAsync<ValidationException>(() => _service.CreateAccountAsync("user", "mail@hedgehog.batacek.eu", "short"));
+        _mockRepo.Verify(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -59,23 +71,117 @@ public class AccountServiceTests
         Assert.Null(await _service.AuthenticateAsync("", "pass"));
         Assert.Null(await _service.AuthenticateAsync("user", ""));
         Assert.Null(await _service.AuthenticateAsync("", ""));
-        _mockRepo.Verify(r => r.AuthenticateAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _mockRepo.Verify(r => r.GetPasswordHashAsync(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
-    public async Task AuthenticateAsync_WithValidInputs_CallsRepository()
+    public async Task AuthenticateAsync_WithUnknownUser_SpendsAsLongAsARealCheck()
+    {
+        // Arrange
+        _mockRepo.Setup(r => r.GetPasswordHashAsync("ghost")).ReturnsAsync(((Guid, string)?)null);
+
+        // Act
+        var result = await _service.AuthenticateAsync("ghost", "anything");
+
+        // Assert
+        Assert.Null(result);
+        _hasher.Verify(h => h.VerifyAgainstDummy("anything"), Times.Once);
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_WithWrongPassword_ReturnsNull()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        _mockRepo.Setup(r => r.GetPasswordHashAsync("user")).ReturnsAsync((id, "stored"));
+        _hasher.Setup(h => h.Verify("wrong", "stored")).Returns(PasswordCheck.Failed);
+
+        // Act
+        var result = await _service.AuthenticateAsync("user", "wrong");
+
+        // Assert
+        Assert.Null(result);
+        _mockRepo.Verify(r => r.GetByGuidAsync(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_WithCorrectPassword_ReturnsTheAccount()
     {
         // Arrange
         var expectedAccount = new Account(Guid.NewGuid(), "validuser", "valid@hedgehog.batacek.eu", true, null);
-        _mockRepo.Setup(r => r.AuthenticateAsync("validuser", "validpass")).ReturnsAsync(expectedAccount);
+        _mockRepo.Setup(r => r.GetPasswordHashAsync("validuser")).ReturnsAsync((expectedAccount.Guid, "stored"));
+        _mockRepo.Setup(r => r.GetByGuidAsync(expectedAccount.Guid)).ReturnsAsync(expectedAccount);
+        _hasher.Setup(h => h.Verify("validpass", "stored")).Returns(PasswordCheck.Succeeded);
 
         // Act
         var result = await _service.AuthenticateAsync("validuser", "validpass");
 
         // Assert
+        Assert.NotNull(result);
         Assert.Equal(expectedAccount.Guid, result.Guid);
-        Assert.Equal("validuser", result.Username);
-        _mockRepo.Verify(r => r.AuthenticateAsync("validuser", "validpass"), Times.Once);
+        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_WithOutdatedHash_ReplacesIt()
+    {
+        // Arrange
+        var account = new Account(Guid.NewGuid(), "olduser", "old@hedgehog.batacek.eu", true, null);
+        _mockRepo.Setup(r => r.GetPasswordHashAsync("olduser")).ReturnsAsync((account.Guid, "$2a$06$old"));
+        _mockRepo.Setup(r => r.GetByGuidAsync(account.Guid)).ReturnsAsync(account);
+        _hasher.Setup(h => h.Verify("oldpass", "$2a$06$old")).Returns(PasswordCheck.SucceededNeedsRehash);
+
+        // Act
+        var result = await _service.AuthenticateAsync("olduser", "oldpass");
+
+        // Assert
+        Assert.NotNull(result);
+        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(account.Guid, "hashed:oldpass"), Times.Once);
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_WhenReplacingTheHashFails_StillSignsIn()
+    {
+        // Arrange
+        var account = new Account(Guid.NewGuid(), "olduser", "old@hedgehog.batacek.eu", true, null);
+        _mockRepo.Setup(r => r.GetPasswordHashAsync("olduser")).ReturnsAsync((account.Guid, "$2a$06$old"));
+        _mockRepo.Setup(r => r.GetByGuidAsync(account.Guid)).ReturnsAsync(account);
+        _mockRepo.Setup(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>()))
+            .ThrowsAsync(new InvalidOperationException("database went away"));
+        _hasher.Setup(h => h.Verify("oldpass", "$2a$06$old")).Returns(PasswordCheck.SucceededNeedsRehash);
+
+        // Act
+        var result = await _service.AuthenticateAsync("olduser", "oldpass");
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(account.Guid, result.Guid);
+    }
+
+    [Fact]
+    public async Task UpdateAccountAsync_WithNewPassword_StoresItsHash()
+    {
+        // Arrange
+        var account = new Account(Guid.NewGuid(), "user", "mail", true, null);
+        _mockRepo.Setup(r => r.UpdateAsync(account, It.IsAny<string>())).ReturnsAsync(true);
+
+        // Act
+        var result = await _service.UpdateAccountAsync(account, "brand-new-password");
+
+        // Assert
+        Assert.True(result);
+        _mockRepo.Verify(r => r.UpdateAsync(account, "hashed:brand-new-password"), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateAccountAsync_WithTooShortPassword_IsRefused()
+    {
+        // Arrange
+        var account = new Account(Guid.NewGuid(), "user", "mail", true, null);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<ValidationException>(() => _service.UpdateAccountAsync(account, "short"));
+        _mockRepo.Verify(r => r.UpdateAsync(It.IsAny<Account>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
