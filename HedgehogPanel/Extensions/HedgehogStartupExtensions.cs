@@ -159,6 +159,13 @@ public static class HedgehogStartupExtensions
         builder.Services.AddHostedService<PanelModeInitializer>();
         builder.Services.AddHostedService<SetupAnnouncer>();
 
+        // Short addresses (1.22.3, web.db1.alice). Filled in after the initializer, so the demo
+        // accounts and servers it creates get theirs too.
+        builder.Services.AddSingleton<ILocalIdRepository, LocalIdRepository>();
+        builder.Services.AddSingleton<ILocalIdRegistry, LocalIdRegistry>();
+        builder.Services.AddSingleton<ILocalIdResolver, LocalIdResolver>();
+        builder.Services.AddHostedService<LocalIdBackfill>();
+
         builder.Services.AddSingleton<IAccountService, AccountService>();
         builder.Services.AddSingleton<IServerService, ServerService>();
         builder.Services.AddSingleton<IGroupService, GroupService>();
