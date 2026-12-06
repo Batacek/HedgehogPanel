@@ -25,14 +25,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: HedgehogPanel/proto
           persist-credentials: false
 
       # Only read and compared, never built or run.
       - name: Fetch the daemon's copy
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Batacek/HedgehogDaemon
           ref: master
