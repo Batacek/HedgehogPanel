@@ -1,0 +1,39 @@
+# Security
+
+## Reporting a vulnerability
+
+Please do not open a public issue. Use GitHub's private reporting: on the repository's **Security** tab, choose **Report a vulnerability**. Describe what you found and how to reproduce it. Leave out real passwords, tokens, keys and pairing codes. Only the latest commit on `master` is supported.
+
+## What is in place
+
+The [README](README.md) describes each of these and its settings.
+
+- **Accounts.** Passwords are hashed by the panel with bcrypt, optionally with a pepper kept outside the database. Repeated failed sign-ins lock the account, and sign-ins are rate limited per client.
+- **Production and demo mode.** A production panel locks accounts that still use a public default password, and has no administrator until someone completes the first-run setup. A demo panel has public accounts and must never be reachable by people you do not trust.
+- **Sessions.** Signing in creates a cookie that page scripts cannot read, and changes are protected against cross-site request forgery. The panel answers only to the host names it is given. It believes forwarded addresses only from proxies it trusts.
+- **Database.** The panel connects as a role that can read and change rows but not the schema; schema changes are applied by a separate step with the administrator role. Connections to a remote database can require TLS.
+- **Daemon tokens** are stored encrypted with AES-256-GCM, with the key kept outside the database, and never sent to the browser.
+- **TLS to daemons.** Every connection is TLS 1.3, and the panel pins each daemon's key when it pairs. The pairing code's third part lets the panel check the key before it sends the code. A daemon presenting another key is refused until an administrator trusts the new key.
+
+## Cryptography
+
+**Post-quantum**
+
+| Part | Choice | Why it holds up |
+| --- | --- | --- |
+| Key exchange with daemons | Hybrid `X25519MLKEM768` (ML-KEM-768, FIPS 203, combined with X25519) | Traffic recorded today cannot be decrypted later with a quantum computer. As a hybrid it stays as strong as X25519 even if ML-KEM were ever broken. It needs OpenSSL 3.5 or newer, which the Docker image has; elsewhere the panel falls back to `X25519`. |
+| Encryption of daemon traffic | AES-256-GCM or ChaCha20-Poly1305 | Quantum attacks on symmetric ciphers at best halve their strength, and 256-bit keys leave a wide margin. |
+| Daemon tokens at rest | AES-256-GCM | The same holds for data encrypted at rest. |
+| Pinned daemon key | SHA-256 of the public key | Known quantum algorithms do not make finding a matching SHA-256 hash practical. |
+| Key check in the pairing code | HMAC-SHA256 keyed with the code's secret part | A symmetric construction; what limits it is its four characters, not quantum computers. Someone posing as the daemon gets one blind guess per pairing attempt (one in 923,521), and a wrong guess makes the panel stop without sending the code. |
+
+**Not post-quantum yet**
+
+- **The daemon's certificate** is signed with ECDSA P-256. A signature only proves who is answering at the moment the connection is made, so breaking it later reveals nothing about recorded traffic. Post-quantum certificates (ML-DSA, FIPS 204) are not yet dependably supported by the daemon's TLS library and .NET. Switching later changes each daemon's key, which the panel would have to pin again.
+- **Password hashes** use bcrypt. Quantum computers do not make guessing passwords meaningfully faster, so this is not a weakness specific to them.
+
+## What to keep in mind
+
+- **Back up the secrets with the database.** `data/` holds the panel's identity, the key that decrypts the daemon tokens and, when it is on, the password pepper. Without them the database alone does not let the panel work again, and anyone who has both can read the tokens.
+- **Trusting a daemon key is a decision.** Take the fingerprint from the daemon's machine, never from an error message: an attacker between the panel and the daemon controls what the panel sees. Add only certificate authorities you control, because any of them can vouch for a daemon at an address it names.
+- **Development settings remove protection.** `Daemon__UseTls=false` sends tokens in plain text, and `Daemon__AllowInsecureConnections=true` accepts any daemon key. The panel logs a warning at startup for both.
