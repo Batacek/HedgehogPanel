@@ -27,11 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # global.json names 8.0.0 with rollForward, which no SDK carries as its exact version,
-      # so the action is given the 8.0 line instead; global.json then picks this SDK.
+      # The 10.0 line, latest feature band; global.json accepts it through rollForward.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
