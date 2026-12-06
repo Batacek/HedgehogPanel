@@ -52,7 +52,7 @@ public static class AuthEndpoints
             {
                 var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, ip);
                 var mmss = remaining.HasValue ? FormatTime(remaining.Value) : null;
-                Logger.Warning("Login attempt while locked out. User={Username}, IP={IP}, Remaining={Remaining}", username, ip, remaining);
+                Logger.Warning("Login attempt while locked out. User={Username}, IP={IP}, Remaining={Remaining}", username, ip, mmss ?? "unknown");
 
                 await Logger.LogSecurityEventAsync(new SecurityEvent(
                     "User.Login.Blocked",
