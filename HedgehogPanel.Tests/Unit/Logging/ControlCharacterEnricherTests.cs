@@ -42,6 +42,26 @@ public class ControlCharacterEnricherTests
         Assert.Equal("Count 42", Render("Count {Count}", 42));
     }
 
+    [Fact]
+    public void ALineBreakInsideAStructuredValue_CannotStartAForgedLogLine()
+    {
+        // Audit events log their metadata as an object, with values from requests inside it.
+        var text = Render("Security Event: {EventType}, Metadata: {@Metadata}", "Daemon.AuthorityAdded",
+            new { name = "office\n2026-12-06 [Information] forged", path = "/api\r\nx" });
+
+        Assert.DoesNotContain('\n', text);
+        Assert.DoesNotContain('\r', text);
+        Assert.Contains("office\\n2026-12-06", text);
+    }
+
+    [Fact]
+    public void ALineBreakInsideACollection_CannotStartAForgedLogLine()
+    {
+        var text = Render("Hosts {Hosts}", (object)new[] { "a\nforged", "b" });
+
+        Assert.DoesNotContain('\n', text);
+    }
+
     private static string Render(string template, params object[] values)
     {
         var sink = new CollectingSink();
