@@ -14,6 +14,24 @@ public class HedgehogConfig
     public IdentityConfig Identity { get; set; } = new();
     public PanelConfig Panel { get; set; } = new();
     public SetupConfig Setup { get; set; } = new();
+    public LocalIdConfig LocalIds { get; set; } = new();
+}
+
+/// <summary>Short addresses of users, servers and services (<c>1.22.3</c>, <c>web.db1.alice</c>).</summary>
+public class LocalIdConfig
+{
+    /// <summary>
+    /// Keep every number and label in memory, so looking up an address needs no database query
+    /// for them. Whether the user may see what an address points to is still checked in the
+    /// database every time.
+    /// </summary>
+    public bool KeepInMemory { get; set; } = false;
+
+    /// <summary>
+    /// How long the copy in memory is used before it is read again, for changes this panel does
+    /// not make itself (another panel on the same database, or changes made directly in it).
+    /// </summary>
+    public int RefreshSeconds { get; set; } = 300;
 }
 
 public class PanelConfig
