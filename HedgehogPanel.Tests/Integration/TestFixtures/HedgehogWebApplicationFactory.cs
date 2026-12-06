@@ -20,6 +20,10 @@ namespace HedgehogPanel.Tests.Integration.TestFixtures;
 /// </summary>
 public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    /// <summary>Where the test applications keep the keys that protect sessions.</summary>
+    public static readonly string KeysDirectory =
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hedgehog-test-keys-" + Guid.NewGuid().ToString("N"));
+
     static HedgehogWebApplicationFactory()
     {
         // Database credentials are taken from the project's .env file (see TestDatabaseConfig).
@@ -41,6 +45,10 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAs
 
         // Endpoint tests replace the daemon service with a mock; pairing without TLS keeps their codes short.
         Environment.SetEnvironmentVariable("Daemon__UseTls", "false");
+
+        // Session keys go to a directory of the test run, not into the source tree. Every test
+        // application of the run shares it, as restarts of one panel would.
+        Environment.SetEnvironmentVariable("Security__DataProtectionKeysPath", KeysDirectory);
     }
 
     /// <summary>
