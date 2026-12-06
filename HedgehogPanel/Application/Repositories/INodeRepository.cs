@@ -52,6 +52,12 @@ public interface INodeRepository
     /// </summary>
     Task<bool> DeleteAsync(Guid guid);
 
+    /// <summary>
+    /// Pins another daemon key for the node, but only while the stored pin is still
+    /// <paramref name="replacing"/> (null for a node that has none). Returns false when nothing changed.
+    /// </summary>
+    Task<bool> SaveKeyPinAsync(Guid nodeId, string keyPin, string? replacing);
+
     /// <summary>Counts nodes whose daemon token is stored encrypted.</summary>
     Task<int> CountProtectedTokensAsync();
 
