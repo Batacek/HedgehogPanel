@@ -37,6 +37,56 @@ public sealed class SchemaMigrator
                 fingerprint VARCHAR(64) NOT NULL UNIQUE,
                 created_at TIMESTAMP DEFAULT now()
             );
+            """),
+
+        new(2, "Short addresses: local numbers and labels of users, servers and services", """
+            CREATE TABLE IF NOT EXISTS user_local_ids (
+                user_uuid UUID PRIMARY KEY REFERENCES users(uuid) ON DELETE CASCADE,
+                local_id SMALLINT UNIQUE CHECK (local_id BETWEEN 1 AND 254),
+                local_dn VARCHAR(63) NOT NULL UNIQUE
+                    CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]')
+            );
+
+            CREATE TABLE IF NOT EXISTS server_local_ids (
+                user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                server_uuid UUID NOT NULL REFERENCES servers(uuid) ON DELETE CASCADE,
+                local_id SMALLINT CHECK (local_id BETWEEN 1 AND 254),
+                local_dn VARCHAR(63) NOT NULL
+                    CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]'),
+                is_alias BOOLEAN NOT NULL DEFAULT false,
+                PRIMARY KEY (user_uuid, server_uuid),
+                UNIQUE (user_uuid, local_id),
+                UNIQUE (user_uuid, local_dn)
+            );
+            CREATE INDEX IF NOT EXISTS idx_server_local_ids_server ON server_local_ids(server_uuid);
+
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'services_uuid_server_uniq') THEN
+                    ALTER TABLE services ADD CONSTRAINT services_uuid_server_uniq UNIQUE (uuid, server_uuid);
+                END IF;
+            END $$;
+
+            CREATE TABLE IF NOT EXISTS service_local_ids (
+                user_uuid UUID NOT NULL,
+                server_uuid UUID NOT NULL,
+                service_uuid UUID NOT NULL,
+                local_id SMALLINT CHECK (local_id BETWEEN 1 AND 254),
+                local_dn VARCHAR(63) NOT NULL
+                    CHECK (local_dn ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND local_dn ~ '[a-z]'),
+                is_alias BOOLEAN NOT NULL DEFAULT false,
+                PRIMARY KEY (user_uuid, service_uuid),
+                UNIQUE (user_uuid, server_uuid, local_id),
+                UNIQUE (user_uuid, server_uuid, local_dn),
+                FOREIGN KEY (user_uuid, server_uuid) REFERENCES server_local_ids(user_uuid, server_uuid) ON DELETE CASCADE,
+                FOREIGN KEY (service_uuid, server_uuid) REFERENCES services(uuid, server_uuid) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_service_local_ids_service ON service_local_ids(service_uuid);
+
+            CREATE TABLE IF NOT EXISTS local_id_cursors (
+                scope VARCHAR(100) PRIMARY KEY,
+                last_id SMALLINT NOT NULL DEFAULT 0
+            );
             """)
     ];
 
