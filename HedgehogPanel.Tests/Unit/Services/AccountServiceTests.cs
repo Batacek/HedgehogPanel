@@ -15,6 +15,7 @@ public class AccountServiceTests
 {
     private readonly Mock<IAccountRepository> _mockRepo;
     private readonly Mock<IPasswordHasher> _hasher;
+    private readonly Mock<ILocalIdRegistry> _localIds = new();
     private readonly AccountService _service;
 
     public AccountServiceTests()
@@ -22,7 +23,7 @@ public class AccountServiceTests
         _mockRepo = new Mock<IAccountRepository>();
         _hasher = new Mock<IPasswordHasher>();
         _hasher.Setup(h => h.Hash(It.IsAny<string>())).Returns<string>(p => "hashed:" + p);
-        _service = new AccountService(_mockRepo.Object, _hasher.Object);
+        _service = new AccountService(_mockRepo.Object, _hasher.Object, _localIds.Object);
     }
 
     [Fact]
@@ -43,6 +44,27 @@ public class AccountServiceTests
         Assert.Equal(email, result.Email);
         _mockRepo.Verify(r => r.CreateAsync(It.Is<Account>(a =>
             a.Username == username && a.Email == email), "hashed:securepass123"), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateAccountAsync_GivesTheNewAccountItsShortAddress()
+    {
+        _mockRepo.Setup(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>())).ReturnsAsync(true);
+
+        var account = await _service.CreateAccountAsync("numbered", "numbered@hedgehog.batacek.eu", "longenough1");
+
+        _localIds.Verify(l => l.EnsureAsync(account.Guid), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateAccountAsync_WhenTheShortAddressFails_StillCreatesTheAccount()
+    {
+        _mockRepo.Setup(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>())).ReturnsAsync(true);
+        _localIds.Setup(l => l.EnsureAsync(It.IsAny<Guid>())).ThrowsAsync(new InvalidOperationException("database down"));
+
+        var account = await _service.CreateAccountAsync("unnumbered", "unnumbered@hedgehog.batacek.eu", "longenough1");
+
+        Assert.Equal("unnumbered", account.Username);
     }
 
     [Fact]

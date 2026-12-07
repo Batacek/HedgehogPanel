@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
+using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Domain.Addressing;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Persistence.Store;
 using Microsoft.AspNetCore.Builder;
@@ -17,7 +20,7 @@ public static class ServerEndpoints
     public static IEndpointRouteBuilder MapServerEndpoints(this IEndpointRouteBuilder endpoints)
     {
         Logger.Information("Mapping Server endpoints...");
-        endpoints.MapGet("/api/servers", async (HttpContext ctx, IServerService serverService) =>
+        endpoints.MapGet("/api/servers", async (HttpContext ctx, IServerService serverService, ILocalIdRegistry localIds) =>
         {
             var userGuidStr = ctx.User?.FindFirst("guid")?.Value;
             if (string.IsNullOrEmpty(userGuidStr) || !Guid.TryParse(userGuidStr, out var userGuid))
@@ -47,10 +50,13 @@ public static class ServerEndpoints
                     }
                 }
                 
+                var (me, addresses) = await LoadAddressesAsync(localIds, userGuid);
+
                 var serverList = new List<object>();
                 foreach (var server in servers)
                 {
                     var owner = await serverService.GetServerOwnerUsernameAsync(server.Guid);
+                    var entry = addresses.GetValueOrDefault(server.Guid);
                     serverList.Add(new
                     {
                         id = server.Guid.ToString(),
@@ -61,7 +67,13 @@ public static class ServerEndpoints
                         owner = owner ?? "Unknown",
                         role = owner != null ? "Owner" : "Member",
                         status = server.Status.ToString(),
-                        nodeUuid = server.NodeUuid?.ToString()
+                        nodeUuid = server.NodeUuid?.ToString(),
+                        // The server's short address in this user's list, when it has one.
+                        localId = entry?.LocalId,
+                        localDn = entry?.LocalDn,
+                        isAlias = entry?.IsAlias ?? false,
+                        address = me is null || entry is null ? null : LocalAddress.FormatNumbers(me.LocalId, entry.LocalId, false, null),
+                        dnsAddress = me is null || entry is null ? null : LocalAddress.FormatLabels(me.LocalDn, entry.LocalDn, null)
                     });
                 }
                 Logger.Information("Returning {Count} servers for user {UserGuid}.", serverList.Count, userGuid);
@@ -75,5 +87,25 @@ public static class ServerEndpoints
         }).RequireAuthorization();
 
         return endpoints;
+    }
+
+    /// <summary>
+    /// The user's own short address and their entries for servers. The list is shown without
+    /// addresses when these cannot be read.
+    /// </summary>
+    private static async Task<(UserLocalId? Me, Dictionary<Guid, ServerLocalId> Servers)> LoadAddressesAsync(
+        ILocalIdRegistry localIds, Guid userGuid)
+    {
+        try
+        {
+            var me = await localIds.GetUserAsync(userGuid);
+            var servers = (await localIds.ListServersAsync(userGuid)).ToDictionary(e => e.ServerGuid);
+            return (me, servers);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "[GET /api/servers] Failed to load short addresses for user {UserGuid}.", userGuid);
+            return (null, new Dictionary<Guid, ServerLocalId>());
+        }
     }
 }

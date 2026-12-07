@@ -1,18 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
+using HedgehogPanel.Infrastructure.Logging;
 
 namespace HedgehogPanel.Application.Services;
 
 public class ServerService : IServerService
 {
-    private readonly IServerRepository _serverRepository;
+    private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(ServerService));
 
-    public ServerService(IServerRepository serverRepository)
+    private readonly IServerRepository _serverRepository;
+    private readonly ILocalIdRegistry _localIds;
+
+    public ServerService(IServerRepository serverRepository, ILocalIdRegistry localIds)
     {
         _serverRepository = serverRepository;
+        _localIds = localIds;
     }
 
     public async Task<Server?> GetServerByIdAsync(Guid id)
@@ -40,7 +46,10 @@ public class ServerService : IServerService
 
     public async Task<bool> DeleteServerAsync(Guid id)
     {
-        return await _serverRepository.DeleteAsync(id);
+        var deleted = await _serverRepository.DeleteAsync(id);
+        // The database drops the server's short addresses with it.
+        if (deleted) _localIds.Invalidate();
+        return deleted;
     }
 
     public async Task<IReadOnlyList<Server>> ListServersByOwnerAsync(Guid userGuid, int limit = 100, int offset = 0)
@@ -60,6 +69,20 @@ public class ServerService : IServerService
 
     public async Task<bool> AssignServerToUserAsync(Guid serverGuid, Guid userGuid)
     {
-        return await _serverRepository.AssignToUserAsync(serverGuid, userGuid);
+        var assigned = await _serverRepository.AssignToUserAsync(serverGuid, userGuid);
+        if (assigned)
+        {
+            // The new owner numbers the server in their list. The assignment stands even when
+            // this fails: the number comes when the panel next starts.
+            try
+            {
+                await _localIds.EnsureAsync(userGuid);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Could not number the server {ServerGuid} for its new owner {UserGuid}.", serverGuid, userGuid);
+            }
+        }
+        return assigned;
     }
 }

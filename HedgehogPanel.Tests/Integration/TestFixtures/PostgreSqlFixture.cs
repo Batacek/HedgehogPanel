@@ -124,7 +124,7 @@ public class PostgreSqlFixture : IAsyncLifetime
         {
             "service_owners", "server_owners", "services", "servers", 
             "nodes", "user_groups", "groups", "users", "user_security_events",
-            "daemon_certificate_authorities"
+            "daemon_certificate_authorities", "local_id_cursors"
         };
 
         foreach (var table in tables)
