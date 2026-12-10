@@ -145,6 +145,7 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
         builder.Services.AddHostedService<DaemonTokenEncryption>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
+        builder.Services.AddSingleton<ISecurityEventRepository, SecurityEventRepository>();
 
         // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
         builder.Services.AddSingleton<PasswordPepper>();

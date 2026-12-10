@@ -211,6 +211,17 @@ CREATE INDEX idx_user_security_events_event_time
 CREATE INDEX idx_user_security_events_actor_time
     ON user_security_events (actor_user_id, occurred_at_utc DESC);
 
+-- The audit log lists events newest first, a page at a time; the id orders events of the same instant.
+CREATE INDEX idx_user_security_events_time
+    ON user_security_events (occurred_at_utc DESC, id DESC);
+
+-- Events that name a user who may not exist, such as a failed sign-in, keep the name in the metadata.
+CREATE INDEX idx_user_security_events_username_time
+    ON user_security_events ((metadata->>'username'), occurred_at_utc DESC);
+
+CREATE INDEX idx_user_security_events_ip_time
+    ON user_security_events (ip_address, occurred_at_utc DESC);
+
 
 -- Short addresses: the local numbers (1-254, as in 1.22.3) and DNS-style labels (as in
 -- web.db1.alice) of users, servers and services. A user's number and label are global; a server's
@@ -268,7 +279,8 @@ CREATE TABLE schema_migrations (
 );
 INSERT INTO schema_migrations (version, description)
 VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities'),
-       (2, 'Short addresses: local numbers and labels of users, servers and services');
+       (2, 'Short addresses: local numbers and labels of users, servers and services'),
+       (3, 'Audit log: indexes for listing security events newest first, by username and by address');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
