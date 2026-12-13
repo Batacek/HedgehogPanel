@@ -5,6 +5,12 @@ using HedgehogPanel.Domain.Entities;
 
 namespace HedgehogPanel.Application.Repositories;
 
+/// <summary>
+/// What a signed-in session depends on. When any of it changes, such as the password or
+/// membership in the admin group, sessions signed in before the change end.
+/// </summary>
+public sealed record AccountSessionState(Guid Id, string Username, string PasswordHash, bool IsAdmin);
+
 public interface IAccountRepository
 {
     /// <summary>
@@ -46,6 +52,13 @@ public interface IAccountRepository
     /// <paramref name="lockedHashPrefix"/>, that is administrators who can still sign in.
     /// </summary>
     Task<int> CountAdminsWhoCanSignInAsync(string lockedHashPrefix);
+
+    /// <summary>
+    /// Reads what a session of the account depends on, in one query. Membership in the admin
+    /// group is matched without regard to case, as at sign-in.
+    /// </summary>
+    /// <returns>The current state, or null if no account has this GUID.</returns>
+    Task<AccountSessionState?> GetSessionStateAsync(Guid id);
 
     /// <summary>
     /// Asynchronously retrieves a paginated list of accounts.
