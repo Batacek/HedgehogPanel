@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Infrastructure.Security;
@@ -27,7 +28,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IDataProvider dataProvider) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IDataProvider dataProvider, HedgehogConfig config) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -36,6 +37,8 @@ public static class AuthEndpoints
             var username = req.Username.Trim();
             var password = req.Password;
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            // What lockouts count by: the address, or its IPv6 network when those are grouped.
+            var client = ClientNetwork.KeyOf(ctx.Connection.RemoteIpAddress, config.Security.RateLimit);
 
             if (username.Length > 64 || password.Length > PasswordPolicy.MaxLength)
             {
@@ -50,9 +53,9 @@ public static class AuthEndpoints
             }
 
             // Check lockout before authenticating
-            if (await lockoutSvc.IsAccountLockedAsync(username, ip))
+            if (await lockoutSvc.IsAccountLockedAsync(username, client))
             {
-                var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, ip);
+                var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, client);
                 var mmss = remaining.HasValue ? FormatTime(remaining.Value) : null;
                 Logger.Warning("Login attempt while locked out. User={Username}, IP={IP}, Remaining={Remaining}", username, ip, mmss ?? "unknown");
 
@@ -110,7 +113,7 @@ public static class AuthEndpoints
                 await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, authProps);
 
                 // Reset failed attempts after success
-                await lockoutSvc.ResetFailedAttemptsAsync(username, ip);
+                await lockoutSvc.ResetFailedAttemptsAsync(username, client);
                 Logger.Information("User {Username} authenticated successfully from {IP}.", username, ip);
 
                 await Logger.LogSecurityEventAsync(new SecurityEvent(
@@ -141,11 +144,11 @@ public static class AuthEndpoints
                     new { username, failureReason = "Invalid credentials", authMethod = "password" }
                 ));
 
-                await lockoutSvc.RecordFailedAttemptAsync(username, ip);
+                await lockoutSvc.RecordFailedAttemptAsync(username, client);
                 // If now locked, return 423 with remaining
-                if (await lockoutSvc.IsAccountLockedAsync(username, ip))
+                if (await lockoutSvc.IsAccountLockedAsync(username, client))
                 {
-                    var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, ip);
+                    var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, client);
                     var mmss = remaining.HasValue ? FormatTime(remaining.Value) : null;
                     return Results.Json(new { error = "Account locked due to too many failed attempts.", lockoutTimeRemaining = mmss }, statusCode: 423);
                 }

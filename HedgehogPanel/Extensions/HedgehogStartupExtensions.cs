@@ -116,6 +116,7 @@ public static class HedgehogStartupExtensions
         if (string.IsNullOrEmpty(config.Database.Username)) throw new InvalidOperationException("DB_USER (Database.Username) must be set.");
         if (string.IsNullOrEmpty(config.Database.Password)) throw new InvalidOperationException("DB_PASSWORD (Database.Password) must be set.");
         if (string.IsNullOrEmpty(config.Database.Name)) throw new InvalidOperationException("DB_NAME (Database.Name) must be set.");
+        ClientNetwork.Validate(config.Security.RateLimit);
         
         var connectionString = config.Database.ConnectionString;
         WarnIfDatabaseTrafficMayBePlain(config.Database, logger);
@@ -223,7 +224,7 @@ public static class HedgehogStartupExtensions
 
             options.AddPolicy("LoginRateLimit", httpContext =>
             {
-                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
                 return RateLimitPartition.GetSlidingWindowLimiter($"login:{ip}", _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = 10,
@@ -237,7 +238,7 @@ public static class HedgehogStartupExtensions
             // Setup codes: on top of five wrong codes replacing the code, one address cannot keep trying.
             options.AddPolicy(SetupEndpoints.RateLimitPolicy, httpContext =>
             {
-                var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
                 return RateLimitPartition.GetSlidingWindowLimiter($"setup:{ip}", _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = 20,

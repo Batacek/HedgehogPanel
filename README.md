@@ -151,6 +151,8 @@ Each client address may make a limited number of requests per minute. The panel'
 | `Security__RateLimit__Enabled` | `true` | Switches the two limits below off; each address may then make 10,000 requests per minute of each kind |
 | `Security__RateLimit__RequestsPerMinute` | `120` | Requests per minute from one address, except for static files |
 | `Security__RateLimit__StaticFilesPerMinute` | `600` | Requests per minute from one address for static files |
+| `Security__RateLimit__GroupIpv6Networks` | `false` | Counts all addresses of one IPv6 network as one client, for these limits, the sign-in and setup limits, lockouts and the audit log's throttle. One IPv6 connection usually has a whole network, so without it a client can take a new address for every request. Everyone in a shared network, such as an office, then shares the limits |
+| `Security__RateLimit__Ipv6PrefixLength` | `64` | The size of that network, from 32 to 128. Some providers give each customer a /56 or a /48 |
 
 Behind a reverse proxy, the limits see each client's own address only if the proxy is trusted (see [Running behind a reverse proxy](#running-behind-a-reverse-proxy)).
 

@@ -26,7 +26,7 @@ public static class RequestRateLimits
 
         return PartitionedRateLimiter.Create<HttpContext, string>(context =>
         {
-            var address = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var address = ClientNetwork.KeyOf(context.Connection.RemoteIpAddress, config);
             var isStatic = IsStaticFile(context.Request, webRoot);
 
             // Read when a client's partition is created, so the settings apply as configured at that moment.

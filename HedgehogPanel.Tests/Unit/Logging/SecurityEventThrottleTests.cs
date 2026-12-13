@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using Xunit;
 
@@ -48,6 +49,23 @@ public class SecurityEventThrottleTests
         Assert.True(throttle.ShouldRecord(Refused("203.0.113.7", "Security.UnauthorizedAccessAttempt"), "alice"));
         Assert.True(throttle.ShouldRecord(Refused("203.0.113.7", "Security.UnauthorizedAccessAttempt"), "bob"));
         Assert.False(throttle.ShouldRecord(Refused("203.0.113.7", "Security.UnauthorizedAccessAttempt"), "alice"));
+    }
+
+    [Fact]
+    public void WithIpv6NetworksGrouped_AddressesOfOneNetworkAreOneClient()
+    {
+        var config = new HedgehogConfig();
+        config.Security.RateLimit.GroupIpv6Networks = true;
+        var grouped = new SecurityEventThrottle(config);
+        var separate = new SecurityEventThrottle();
+
+        Assert.True(grouped.ShouldRecord(Refused("2001:db8:1:2::1")));
+        Assert.False(grouped.ShouldRecord(Refused("2001:db8:1:2::2")));
+        Assert.True(grouped.ShouldRecord(Refused("2001:db8:1:3::1")));
+        Assert.True(separate.ShouldRecord(Refused("2001:db8:1:2::1")));
+        Assert.True(separate.ShouldRecord(Refused("2001:db8:1:2::2")));
+        // The summary still counts the addresses themselves.
+        Assert.Equal("1", Details(Assert.Single(grouped.Roll())).GetProperty("addresses").GetString());
     }
 
     [Fact]

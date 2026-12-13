@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Infrastructure.Configuration;
+using HedgehogPanel.Infrastructure.Security;
 
 namespace HedgehogPanel.Infrastructure.Logging;
 
@@ -35,6 +37,14 @@ public sealed class SecurityEventThrottle
     // go to that application's database.
     private readonly ILoggerService _logger = HedgehogLogger.ForContext(typeof(SecurityEventThrottle));
 
+    // Clients are told apart as the request limits tell them apart.
+    private readonly RateLimitConfig _clients;
+
+    public SecurityEventThrottle(HedgehogConfig? config = null)
+    {
+        _clients = config?.Security.RateLimit ?? new RateLimitConfig();
+    }
+
     /// <summary>
     /// Whether <paramref name="securityEvent"/> should be recorded. <paramref name="subject"/>
     /// tells apart events of one kind from one address that are worth a record each, such as
@@ -43,7 +53,7 @@ public sealed class SecurityEventThrottle
     public bool ShouldRecord(SecurityEvent securityEvent, string subject = "")
     {
         ArgumentNullException.ThrowIfNull(securityEvent);
-        var key = (securityEvent.EventType, securityEvent.IpAddress, subject);
+        var key = (securityEvent.EventType, ClientNetwork.KeyOf(securityEvent.IpAddress, _clients), subject);
 
         lock (_lock)
         {
