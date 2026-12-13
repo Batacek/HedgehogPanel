@@ -313,3 +313,7 @@ button { cursor: pointer; }
 /* Author styles such as .field set display, which would otherwise override the hidden attribute. */
 [hidden] { display: none !important; }
 .btn.link-btn { display: block; margin-top: 16px; text-align: center; text-decoration: none; }
+
+/* A checkbox with its label beside it. */
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); cursor: pointer; }
+.check input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
