@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Globalization;
+using System.Linq;
 using HedgehogPanel.Application.Repositories;
 
 namespace HedgehogPanel.Application.Services;
@@ -14,6 +15,9 @@ public sealed record AuditLogQuery(SecurityEventFilter Filter, int PageSize)
 
     /// <summary>As long as the <c>event_type</c> column allows.</summary>
     public const int MaxEventTypeLength = 100;
+
+    /// <summary>The most event types one request may name.</summary>
+    public const int MaxEventTypes = 25;
 
     /// <summary>As long as the <c>ip_address</c> column allows.</summary>
     public const int MaxIpAddressLength = 45;
@@ -34,11 +38,17 @@ public sealed record AuditLogQuery(SecurityEventFilter Filter, int PageSize)
         query = new AuditLogQuery(new SecurityEventFilter(), DefaultPageSize);
         var filter = new SecurityEventFilter();
 
-        if (Given(eventType, out var type))
+        if (Given(eventType, out var typeList))
         {
-            if (type.Length > MaxEventTypeLength)
-                return Fail($"eventType must not exceed {MaxEventTypeLength} characters.", out error);
-            filter = filter with { EventType = type };
+            // One type, or several separated by commas: an event of any of them matches.
+            var types = typeList.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (types.Length > MaxEventTypes)
+                return Fail($"eventType must not name more than {MaxEventTypes} types.", out error);
+            if (types.Any(t => t.Length > MaxEventTypeLength))
+                return Fail($"Each eventType must not exceed {MaxEventTypeLength} characters.", out error);
+            if (types.Length > 0)
+                filter = filter with { EventTypes = types };
         }
 
         if (Given(userId, out var userIdText))

@@ -625,117 +625,371 @@ const AdminPermissionsPage = () => {
 
 /*  Audit log  */
 
+/* Audit log: the panel's security events, newest first, read from /api/admin/audit a page at a
+   time. Everything shown is whatever the server holds — user agents, request paths and typed
+   usernames come from clients as they were — so it is only ever rendered as text. */
+const AUDIT_CATEGORIES = {
+  all: null,
+  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.Login.RateLimited"],
+  security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.EventsSuppressed", "Session.Revoked"],
+  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Paired", "Node.KeyTrusted"],
+  system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
+};
+const AUDIT_DECORATION = {
+  "User.Login.Success": { ico: "log_in", tone: "ok" },
+  "User.Login.Failed": { ico: "lock", tone: "danger" },
+  "User.Login.Blocked": { ico: "lock", tone: "danger" },
+  "User.Login.RateLimited": { ico: "clock", tone: "warn" },
+  "User.Logout": { ico: "log_out", tone: "default" },
+  "User.Created": { ico: "user", tone: "ok" },
+  "User.Deleted": { ico: "trash", tone: "danger" },
+  "User.Unlocked": { ico: "check", tone: "ok" },
+  "User.StaySignedInChanged": { ico: "key", tone: "default" },
+  "Group.StaySignedInChanged": { ico: "users", tone: "default" },
+  "Security.AccountLockout": { ico: "lock", tone: "danger" },
+  "Security.RateLimited": { ico: "clock", tone: "warn" },
+  "Security.UnauthorizedAccessAttempt": { ico: "shield", tone: "danger" },
+  "Security.EventsSuppressed": { ico: "filter", tone: "warn" },
+  "Session.Revoked": { ico: "log_out", tone: "warn" },
+  "Security.LockoutSettingsUpdated": { ico: "settings", tone: "default" },
+  "Security.AuditRetentionUpdated": { ico: "settings", tone: "warn" },
+  "Security.SessionSettingsUpdated": { ico: "settings", tone: "default" },
+  "Daemon.AuthorityAdded": { ico: "shield", tone: "warn" },
+  "Daemon.AuthorityRemoved": { ico: "shield", tone: "default" },
+  "Node.Paired": { ico: "node", tone: "ok" },
+  "Node.KeyTrusted": { ico: "key", tone: "warn" },
+  "Setup.Started": { ico: "info", tone: "default" },
+  "Setup.CodeRejected": { ico: "alert", tone: "danger" },
+  "Setup.Completed": { ico: "check", tone: "ok" },
+  "Audit.Pruned": { ico: "trash", tone: "default" }
+};
+/* Events the panel records about itself rather than about someone. */
+const AUDIT_SYSTEM_TYPES = ["Audit.Pruned", "Security.EventsSuppressed"];
+const AUDIT_PAGE_SIZE = 50;
+const AUDIT_NO_FILTERS = {
+  type: "",
+  username: "",
+  ip: "",
+  result: "",
+  from: "",
+  to: ""
+};
+
+/* The start of a local calendar day ("2026-12-13"), as the UTC time the API expects. */
+const auditDayStart = (day, addDays = 0) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d + addDays).toISOString();
+};
+const auditUrl = (filters, category, cursor) => {
+  const p = new URLSearchParams();
+  const types = filters.type ? [filters.type] : AUDIT_CATEGORIES[category];
+  if (types) p.set("eventType", types.join(","));
+  if (filters.username.trim()) p.set("username", filters.username.trim());
+  if (filters.ip.trim()) p.set("ipAddress", filters.ip.trim());
+  if (filters.result) p.set("success", filters.result === "ok" ? "true" : "false");
+  if (filters.from) p.set("from", auditDayStart(filters.from));
+  if (filters.to) p.set("to", auditDayStart(filters.to, 1));
+  p.set("limit", String(AUDIT_PAGE_SIZE));
+  if (cursor) p.set("cursor", cursor);
+  return "/api/admin/audit?" + p.toString();
+};
 const AdminAuditPage = () => {
   const t = useT();
-  const [q, setQ] = React.useState("");
+  const h = React.createElement;
   const [cat, setCat] = React.useState("all");
-  const matches = ev => {
-    if (cat === "auth" && !["login_success", "login_failed", "logout", "User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout"].includes(ev.type)) return false;
-    if (cat === "svc" && !["service_start", "service_stop", "user_created", "password_change", "User.Created", "User.Deleted", "User.Unlocked"].includes(ev.type)) return false;
-    if (cat === "sys" && !["server_warning", "node_offline"].includes(ev.type)) return false;
-    if (!q) return true;
-    const s = q.toLowerCase();
-    return ev.user.toLowerCase().includes(s) || ev.ip.toLowerCase().includes(s) || ev.type.toLowerCase().includes(s) || (ev.meta || "").toLowerCase().includes(s);
+  const [form, setForm] = React.useState(AUDIT_NO_FILTERS);
+  const [applied, setApplied] = React.useState(AUDIT_NO_FILTERS);
+  const [items, setItems] = React.useState([]);
+  const [cursor, setCursor] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [open, setOpen] = React.useState(null);
+  // Only the answer to the latest request counts, however the requests overtake each other.
+  const latest = React.useRef(0);
+  const load = React.useCallback(async (filters, category, after) => {
+    const mine = ++latest.current;
+    setLoading(true);
+    setError("");
+    const res = await window.__hh_api(auditUrl(filters, category, after)).catch(() => null);
+    const data = res ? await res.json().catch(() => null) : null;
+    if (mine !== latest.current) return;
+    setLoading(false);
+    if (!res || !res.ok || !data || !Array.isArray(data.items)) {
+      setError(data && data.error || t("admin.audit.load_failed"));
+      return;
+    }
+    setItems(prev => after ? [...prev, ...data.items] : data.items);
+    setCursor(data.nextCursor || null);
+  }, [t]);
+  React.useEffect(() => {
+    setOpen(null);
+    load(applied, cat, null);
+  }, [applied, cat, load]);
+  const field = k => e => setForm(f => ({
+    ...f,
+    [k]: e.target.value
+  }));
+  const apply = e => {
+    e.preventDefault();
+    setApplied({
+      ...form
+    });
   };
-  const filtered = EVENTS.filter(matches);
-  return /*#__PURE__*/React.createElement("div", {
+  const reset = () => {
+    setForm(AUDIT_NO_FILTERS);
+    setApplied(AUDIT_NO_FILTERS);
+  };
+  const chooseCategory = k => {
+    // A type from another category would match nothing.
+    setForm(f => ({
+      ...f,
+      type: ""
+    }));
+    setApplied(a => ({
+      ...a,
+      type: ""
+    }));
+    setCat(k);
+  };
+  const exportLoaded = () => {
+    const blob = new Blob([JSON.stringify(items, null, 2)], {
+      type: "application/json"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-log-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+  const typesHere = AUDIT_CATEGORIES[cat] || Object.keys(AUDIT_DECORATION);
+  const label = type => t("ev." + type, type);
+  const whoOf = ev => ev.actorUsername || ev.username || ev.details && ev.details.username || (AUDIT_SYSTEM_TYPES.includes(ev.eventType) ? "Panel" : "—");
+  const targetOf = ev => {
+    const target = ev.username || ev.details && ev.details.username;
+    return ev.actorUsername && target && target !== ev.actorUsername ? target : null;
+  };
+  const row = (name, value, mono) => value == null || value === "" ? null : h(React.Fragment, {
+    key: name
+  }, h("div", {
+    style: {
+      color: "var(--text-mute)"
+    }
+  }, name), h("div", {
+    className: mono ? "mono" : undefined,
+    style: {
+      wordBreak: "break-all"
+    }
+  }, String(value)));
+  const detailsOf = ev => h("div", {
+    // Selecting text in the details does not close them.
+    onClick: e => e.stopPropagation(),
+    onKeyDown: e => e.stopPropagation(),
+    style: {
+      cursor: "auto",
+      gridColumn: "2 / 4",
+      display: "grid",
+      gridTemplateColumns: "minmax(110px, 170px) 1fr",
+      gap: "6px 14px",
+      fontSize: 12.5,
+      background: "var(--surface-2)",
+      borderRadius: 8,
+      padding: "10px 12px",
+      marginTop: 8
+    }
+  }, row(t("admin.audit.d.time"), fmtAbs(ev.occurredAt) + "  (" + ev.occurredAt + ")", true), row(t("admin.audit.d.type"), ev.eventType, true), row(t("admin.audit.d.result"), ev.success ? t("admin.audit.result.ok") : t("admin.audit.result.failed")), row(t("admin.audit.d.user"), ev.userId ? (ev.username || t("admin.audit.d.gone")) + "  ·  " + ev.userId : null, false), row(t("admin.audit.d.actor"), ev.actorUserId ? (ev.actorUsername || t("admin.audit.d.gone")) + "  ·  " + ev.actorUserId : null, false), row(t("admin.audit.d.ip"), ev.ipAddress, true), row(t("admin.audit.d.agent"), ev.userAgent, true), ...Object.entries(ev.details || {}).map(([k, v]) => row(k, v, true)), row(t("admin.audit.d.id"), ev.id, true));
+  return h("div", {
     className: "page"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, h("div", {
     className: "page-head"
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h1", null, t("admin.audit.title")), /*#__PURE__*/React.createElement("p", {
+  }, h("div", null, h("h1", null, t("admin.audit.title")), h("p", {
     className: "lede"
-  }, t("admin.audit.lede"))), /*#__PURE__*/React.createElement("div", {
+  }, t("admin.audit.lede"))), h("div", {
     className: "page-actions"
-  }, /*#__PURE__*/React.createElement("button", {
+  }, h("button", {
     className: "btn",
-    disabled: EVENTS.length === 0
-  }, /*#__PURE__*/React.createElement(Icon, {
+    disabled: items.length === 0,
+    onClick: exportLoaded,
+    title: t("admin.audit.export_h")
+  }, h(Icon, {
     name: "external",
     size: 14
-  }), t("common.export")))), /*#__PURE__*/React.createElement(NotAvailableBanner, {
-    title: "Audit log API not yet available",
-    body: "The backend endpoint for audit events hasn't been implemented yet. Events will appear here automatically once the API is ready."
-  }), /*#__PURE__*/React.createElement("div", {
+  }), t("common.export")))), h("div", {
     className: "card flush"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, h("div", {
     className: "toolbar"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, h("div", {
     className: "seg"
-  }, [{
-    k: "all",
-    l: t("admin.audit.filter.all") + " · " + EVENTS.length
-  }, {
-    k: "auth",
-    l: t("admin.audit.filter.auth")
-  }, {
-    k: "svc",
-    l: t("admin.audit.filter.svc")
-  }, {
-    k: "sys",
-    l: t("admin.audit.filter.sys")
-  }].map(o => /*#__PURE__*/React.createElement("button", {
-    key: o.k,
-    className: cat === o.k ? "on" : "",
-    onClick: () => setCat(o.k)
-  }, o.l))), /*#__PURE__*/React.createElement("div", {
-    className: "spacer"
-  }), /*#__PURE__*/React.createElement("div", {
-    className: "field",
+  }, [["all", "admin.audit.filter.all"], ["auth", "admin.audit.filter.auth"], ["security", "admin.audit.filter.security"], ["admin", "admin.audit.filter.admin"], ["system", "admin.audit.filter.system"]].map(([k, key]) => h("button", {
+    key: k,
+    className: cat === k ? "on" : "",
+    onClick: () => chooseCategory(k)
+  }, t(key))))), h("form", {
+    onSubmit: apply,
     style: {
-      maxWidth: 360,
-      flex: 1
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+      gap: 10,
+      padding: "12px 18px",
+      borderBottom: "1px solid var(--line)",
+      alignItems: "end"
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "search",
+  }, h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-type"
+  }, t("admin.audit.type")), h("select", {
+    className: "select",
+    id: "audit-type",
+    value: form.type,
+    onChange: field("type")
+  }, h("option", {
+    value: ""
+  }, t("admin.audit.type.any")), typesHere.map(type => h("option", {
+    key: type,
+    value: type
+  }, label(type))))), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-user"
+  }, t("admin.audit.username")), h("input", {
+    className: "input",
+    id: "audit-user",
+    value: form.username,
+    maxLength: 64,
+    onChange: field("username")
+  })), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-ip"
+  }, t("admin.audit.ip")), h("input", {
+    className: "input mono",
+    id: "audit-ip",
+    value: form.ip,
+    maxLength: 45,
+    onChange: field("ip")
+  })), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-result"
+  }, t("admin.audit.result")), h("select", {
+    className: "select",
+    id: "audit-result",
+    value: form.result,
+    onChange: field("result")
+  }, h("option", {
+    value: ""
+  }, t("admin.audit.result.any")), h("option", {
+    value: "ok"
+  }, t("admin.audit.result.ok")), h("option", {
+    value: "failed"
+  }, t("admin.audit.result.failed")))), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-from"
+  }, t("admin.audit.from")), h("input", {
+    className: "input",
+    id: "audit-from",
+    type: "date",
+    value: form.from,
+    max: form.to || undefined,
+    onChange: field("from")
+  })), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "audit-to"
+  }, t("admin.audit.to")), h("input", {
+    className: "input",
+    id: "audit-to",
+    type: "date",
+    value: form.to,
+    min: form.from || undefined,
+    onChange: field("to")
+  })), h("div", {
     style: {
-      minWidth: 0
+      display: "flex",
+      gap: 8
     }
-  }, /*#__PURE__*/React.createElement(Icon, {
-    name: "search",
-    size: 14
-  }), /*#__PURE__*/React.createElement("input", {
+  }, h("button", {
+    className: "btn primary",
+    type: "submit"
+  }, h(Icon, {
+    name: "filter",
+    size: 13
+  }), t("admin.audit.apply")), h("button", {
+    className: "btn ghost",
+    type: "button",
+    onClick: reset
+  }, t("admin.audit.reset")))), error && h("div", {
+    className: "note danger",
+    role: "alert",
     style: {
-      flex: 1,
-      background: "transparent",
-      border: 0,
-      outline: 0,
-      color: "var(--text)",
-      fontSize: 13
-    },
-    placeholder: t("admin.audit.search"),
-    value: q,
-    onChange: e => setQ(e.target.value)
-  })))), filtered.length === 0 ? /*#__PURE__*/React.createElement(EmptyState, {
+      margin: "12px 18px"
+    }
+  }, error), !error && items.length === 0 && !loading ? h(EmptyState, {
     title: t("admin.audit.empty"),
     icon: "info"
-  }) : /*#__PURE__*/React.createElement("div", {
+  }) : h("div", {
     className: "activity",
     style: {
       padding: "8px 18px"
     }
-  }, filtered.map(ev => {
-    const dec = EVENT_DECORATION[ev.type] || {
+  }, items.map(ev => {
+    const dec = AUDIT_DECORATION[ev.eventType] || {
       ico: "info",
       tone: "default"
     };
-    return /*#__PURE__*/React.createElement("div", {
+    const tone = !ev.success && dec.tone !== "warn" ? "danger" : dec.tone;
+    const target = targetOf(ev);
+    const isOpen = open === ev.id;
+    const toggle = () => setOpen(isOpen ? null : ev.id);
+    return h("div", {
       className: "activity-item",
-      key: ev.id
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "dot " + dec.tone
-    }, /*#__PURE__*/React.createElement(Icon, {
+      key: ev.id,
+      role: "button",
+      tabIndex: 0,
+      "aria-expanded": isOpen,
+      onClick: toggle,
+      onKeyDown: e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggle();
+        }
+      },
+      style: {
+        cursor: "pointer"
+      }
+    }, h("div", {
+      className: "dot " + tone
+    }, h(Icon, {
       name: dec.ico,
       size: 12
-    })), /*#__PURE__*/React.createElement("div", {
+    })), h("div", {
       className: "body"
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("span", {
+    }, h("div", null, h("span", {
       className: "who"
-    }, ev.user), " ", t("ev." + ev.type, ev.type)), /*#__PURE__*/React.createElement("div", {
+    }, whoOf(ev)), " ", label(ev.eventType), target && h(React.Fragment, null, " ", h("span", {
+      className: "who"
+    }, target))), h("div", {
       className: "meta"
-    }, ev.ip, " \xB7 ", ev.meta)), /*#__PURE__*/React.createElement("div", {
+    }, ev.ipAddress, " \xB7 ", fmtAbs(ev.occurredAt), ev.success ? null : " \xB7 " + t("admin.audit.result.failed"))), h("div", {
       className: "time"
-    }, fmtAgo(ev.at)));
-  }))));
+    }, fmtAgo(ev.occurredAt)), isOpen && detailsOf(ev));
+  })), h("div", {
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      padding: "10px 18px 16px",
+      fontSize: 12.5,
+      color: "var(--text-mute)"
+    }
+  }, h("span", null, items.length > 0 ? t("admin.audit.shown").replace("{n}", items.length) : ""), loading ? h("span", null, t("admin.audit.loading")) : cursor && h("button", {
+    className: "btn",
+    onClick: () => load(applied, cat, cursor)
+  }, t("admin.audit.more")))));
 };
 
 /*  Plugins  */
