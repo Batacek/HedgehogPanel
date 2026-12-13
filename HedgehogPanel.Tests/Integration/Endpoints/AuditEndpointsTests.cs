@@ -44,14 +44,16 @@ public class AuditEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var all = await GetAsync(client, Route);
 
-        // The admin's own sign-in may come first: whether the test host records it depends on
-        // which test application set up the shared logger, so it is left out here.
-        var items = all.GetProperty("items").EnumerateArray()
-            .Where(i => i.GetProperty("eventType").GetString() != "User.Login.Success").ToList();
-        Assert.Equal(new[] { lockout, failedAsAlice, deleted }, items.Select(i => i.GetProperty("id").GetGuid()));
+        // The admin's own sign-in just now is the newest; the seeded events follow, newest first.
+        var items = all.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(4, items.Count);
+        Assert.Equal("User.Login.Success", items[0].GetProperty("eventType").GetString());
+        Assert.Equal(admin.Guid, items[0].GetProperty("userId").GetGuid());
+        Assert.Equal(admin.Username, items[0].GetProperty("username").GetString());
+        Assert.Equal(new[] { lockout, failedAsAlice, deleted }, items.Skip(1).Select(i => i.GetProperty("id").GetGuid()));
         Assert.Equal(JsonValueKind.Null, all.GetProperty("nextCursor").ValueKind);
 
-        var deletion = items[2];
+        var deletion = items[3];
         Assert.Equal(admin.Guid, deletion.GetProperty("actorUserId").GetGuid());
         Assert.Equal(admin.Username, deletion.GetProperty("actorUsername").GetString());
         Assert.Equal(JsonValueKind.Null, deletion.GetProperty("username").ValueKind); // the account is gone
