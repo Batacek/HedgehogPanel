@@ -49,7 +49,7 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
         {
             // Without the database nothing can be checked. This request goes on as signed out,
             // but the cookie stays, so an outage does not sign everyone out.
-            _logger.Warning(ex, "Could not check the session of account {AccountId}; the request is treated as signed out.", id);
+            _logger.Warning(ex, "Could not check the session of user {UserId}; the request is treated as signed out.", id);
             context.RejectPrincipal();
             return;
         }
@@ -62,16 +62,16 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
             await EndAsync(context, id, "account changed");
     }
 
-    private async Task EndAsync(CookieValidatePrincipalContext context, Guid? accountId, string reason)
+    private async Task EndAsync(CookieValidatePrincipalContext context, Guid? userId, string reason)
     {
         context.RejectPrincipal();
         await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 
         var http = context.HttpContext;
-        _logger.Warning("Ended a session of account {AccountId}: {Reason}.", (object?)accountId ?? "unknown", reason);
+        _logger.Warning("Ended a session of user {UserId}: {Reason}.", (object?)userId ?? "unknown", reason);
         await _logger.LogSecurityEventAsync(new SecurityEvent(
             "Session.Revoked",
-            accountId,
+            userId,
             null,
             http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             http.Request.Headers["User-Agent"],
