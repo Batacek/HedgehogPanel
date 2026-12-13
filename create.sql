@@ -61,7 +61,8 @@ CREATE TABLE users (
                        middlename VARCHAR,
                        lastname VARCHAR,
                        password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel, or a locked$ marker for a locked account
-                       created_at TIMESTAMP DEFAULT now()
+                       created_at TIMESTAMP DEFAULT now(),
+                       stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false -- may not keep a session after the browser closes
 );
 
 -- Groups
@@ -69,7 +70,8 @@ CREATE TABLE groups (
                         uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                         name VARCHAR NOT NULL UNIQUE, -- looked up by name; "admin" grants the Admin role
                         description TEXT,
-                        created_at TIMESTAMP DEFAULT now()
+                        created_at TIMESTAMP DEFAULT now(),
+                        stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false -- members may not keep a session after the browser closes
 );
 
 -- Users <-> Groups (many-to-many)
@@ -291,7 +293,8 @@ INSERT INTO schema_migrations (version, description)
 VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities'),
        (2, 'Short addresses: local numbers and labels of users, servers and services'),
        (3, 'Audit log: indexes for listing security events newest first, by username and by address'),
-       (4, 'Panel settings that administrators change in the panel');
+       (4, 'Panel settings that administrators change in the panel'),
+       (5, 'Sessions: users and groups that may not stay signed in');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
