@@ -783,6 +783,12 @@ const AdminSettingsPage = ({
   const [saved, setSaved] = React.useState(false);
   const [maxFails, setMaxFails] = React.useState("5");
   const [lockMinutes, setLockMinutes] = React.useState("5");
+  const [retentionDays, setRetentionDays] = React.useState("365");
+  const [retentionBounds, setRetentionBounds] = React.useState({
+    min: 30,
+    max: 3650
+  });
+  const [saveError, setSaveError] = React.useState("");
 
   React.useEffect(() => {
     fetch("/api/admin/settings/lockout", {
@@ -792,6 +798,16 @@ const AdminSettingsPage = ({
       setMaxFails(String(d.maxFailedAttempts));
       setLockMinutes(String(d.lockoutMinutes));
     }).catch(() => {});
+    fetch("/api/admin/settings/audit", {
+      credentials: "same-origin"
+    }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d) return;
+      setRetentionDays(String(d.retentionDays));
+      setRetentionBounds({
+        min: d.minRetentionDays,
+        max: d.maxRetentionDays
+      });
+    }).catch(() => {});
   }, []);
   const save = async e => {
     e.preventDefault();
@@ -799,21 +815,38 @@ const AdminSettingsPage = ({
       palette,
       lang: defaultLang
     });
+    setSaveError("");
+    const csrf = (document.cookie.split("; ").find(r => r.startsWith("XSRF-TOKEN=")) || "=").split("=").slice(1).join("=");
+    const put = (url, body) => fetch(url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(body)
+    });
+    const problems = [];
     try {
-      const csrf = (document.cookie.split("; ").find(r => r.startsWith("XSRF-TOKEN=")) || "=").split("=").slice(1).join("=");
-      await fetch("/api/admin/settings/lockout", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrf
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          maxFailedAttempts: parseInt(maxFails, 10) || 5,
-          lockoutMinutes: parseInt(lockMinutes, 10) || 5
-        })
+      await put("/api/admin/settings/lockout", {
+        maxFailedAttempts: parseInt(maxFails, 10) || 5,
+        lockoutMinutes: parseInt(lockMinutes, 10) || 5
       });
-    } catch (err) {/* ignore network error; local defaults are still applied */}
+      const days = parseInt(retentionDays, 10);
+      const audit = await put("/api/admin/settings/audit", {
+        retentionDays: Number.isFinite(days) ? days : null
+      });
+      if (!audit.ok) {
+        const d = await audit.json().catch(() => null);
+        problems.push(d && d.error || t("admin.settings.save_failed"));
+      }
+    } catch (err) {
+      problems.push(t("admin.settings.save_failed"));
+    }
+    if (problems.length) {
+      setSaveError(problems.join(" "));
+      return;
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -967,13 +1000,52 @@ const AdminSettingsPage = ({
     value: lockMinutes,
     onChange: e => setLockMinutes(e.target.value)
   })))), /*#__PURE__*/React.createElement("div", {
+    className: "card",
+    style: {
+      marginBottom: 16
+    }
+  }, /*#__PURE__*/React.createElement("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("admin.settings.audit")), /*#__PURE__*/React.createElement("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.settings.audit.h").replace("{min}", retentionBounds.min).replace("{max}", retentionBounds.max)), /*#__PURE__*/React.createElement("div", {
+    className: "form-grid",
+    style: {
+      marginTop: 12
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "audit-retention"
+  }, t("admin.settings.retention_days")), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    id: "audit-retention",
+    type: "number",
+    min: "0",
+    max: String(retentionBounds.max),
+    value: retentionDays,
+    onChange: e => setRetentionDays(e.target.value)
+  })))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
       justifyContent: "flex-end",
       gap: 10,
       alignItems: "center"
     }
-  }, saved && /*#__PURE__*/React.createElement("span", {
+  }, saveError && /*#__PURE__*/React.createElement("span", {
+    className: "note danger",
+    role: "alert",
+    style: {
+      fontSize: 12.5
+    }
+  }, saveError), saved && /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 12.5,
       color: "var(--ok-2)"
