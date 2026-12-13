@@ -198,16 +198,17 @@ public static class HedgehogStartupExtensions
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.OnRejected = async (context, token) =>
             {
+                // Refused requests are not limited themselves, so they are recorded once per
+                // client and window; a flood then costs no database write per request.
                 var ip = context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                var hedgehogLogger = HedgehogLogger.ForContext(typeof(HedgehogStartupExtensions));
-                await hedgehogLogger.LogSecurityEventAsync(new SecurityEvent(
-                    "User.Login.RateLimited",
+                await context.HttpContext.RequestServices.GetRequiredService<SecurityEventThrottle>().LogAsync(new SecurityEvent(
+                    "Security.RateLimited",
                     null,
                     null,
                     ip,
                     context.HttpContext.Request.Headers["User-Agent"],
                     false,
-                    new { signal = "Rate limit exceeded" }
+                    new { path = context.HttpContext.Request.Path.ToString(), signal = "Rate limit exceeded" }
                 ));
 
                 context.HttpContext.Response.ContentType = "application/json";
@@ -257,6 +258,8 @@ public static class HedgehogStartupExtensions
         });
 
         builder.Services.AddMemoryCache();
+        builder.Services.AddSingleton<SecurityEventThrottle>();
+        builder.Services.AddHostedService<SecurityEventThrottleFlush>();
         builder.Services.AddSingleton<ILockoutSettings, LockoutSettings>();
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
@@ -409,10 +412,7 @@ public static class HedgehogStartupExtensions
                 {
                     var username = context.User?.FindFirst("username")?.Value ?? context.User?.Identity?.Name ?? "Anonymous";
                     var ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                    logger.Warning("Unauthorized access attempt to Admin API by {User}. Authenticated={Authenticated}", username, isAuthenticated);
-
-                    var hedgehogLogger = HedgehogLogger.ForContext<WebApplication>();
-                    await hedgehogLogger.LogSecurityEventAsync(new SecurityEvent(
+                    var attempt = new SecurityEvent(
                         "Security.UnauthorizedAccessAttempt",
                         null,
                         null,
@@ -420,7 +420,15 @@ public static class HedgehogStartupExtensions
                         context.Request.Headers["User-Agent"],
                         false,
                         new { username, path = context.Request.Path.ToString() }
-                    ));
+                    );
+
+                    // Once per client, user and window, in the log file as in the database:
+                    // each request would otherwise be a write.
+                    if (context.RequestServices.GetRequiredService<SecurityEventThrottle>().ShouldRecord(attempt, username))
+                    {
+                        logger.Warning("Unauthorized access attempt to Admin API by {User}. Authenticated={Authenticated}", username, isAuthenticated);
+                        await logger.LogSecurityEventAsync(attempt);
+                    }
                 }
             }
             await next();

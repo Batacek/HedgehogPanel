@@ -40,7 +40,12 @@ public static class AuditEventDetails
         ["name"] = "name",
         ["id"] = "id",
         // The first-run setup.
-        ["replaced"] = "replaced"
+        ["replaced"] = "replaced",
+        // Summaries of events left out during a flood.
+        ["type"] = "type",
+        ["count"] = "count",
+        ["addresses"] = "addresses",
+        ["windowSeconds"] = "windowSeconds"
     };
 
     /// <summary>
