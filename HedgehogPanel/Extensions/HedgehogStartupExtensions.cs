@@ -125,10 +125,8 @@ public static class HedgehogStartupExtensions
 
         builder.Services.AddSingleton<DatabaseLoggerService>();
         builder.Services.AddSingleton<ILoggerService>(sp => sp.GetRequiredService<DatabaseLoggerService>());
-
-        // Note: This is an anti-pattern as it builds a temporary service provider
-        // but we're keeping it for now as it was in the original Program.cs
-        HedgehogLogger.Initialize(builder.Services.BuildServiceProvider().GetRequiredService<DatabaseLoggerService>());
+        // The static loggers get the application's database logger in UseHedgehogMiddleware,
+        // before the first request; they look it up when they record an event.
 
         builder.Services.AddSingleton<IInMemoryStore, InMemoryStore>();
         builder.Services.AddSingleton<IDataProvider, DataProvider>();
