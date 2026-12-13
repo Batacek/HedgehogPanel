@@ -234,6 +234,24 @@ public class AccountRepository : IAccountRepository
         return Convert.ToInt32(count);
     }
 
+    public async Task<AccountSessionState?> GetSessionStateAsync(Guid id)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        // lower(), as Account.IsInGroup ignores case.
+        const string sql = @"SELECT u.username, u.password_hash,
+                                    EXISTS (SELECT 1 FROM user_groups ug
+                                            JOIN groups g ON g.uuid = ug.group_uuid
+                                            WHERE ug.user_uuid = u.uuid AND lower(g.name) = 'admin')
+                             FROM users u WHERE u.uuid = @id";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@id", id);
+        await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
+        if (!await reader.ReadAsync()) return null;
+
+        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2));
+    }
 
     private async Task<Group[]> LoadUserGroupsAsync(Guid userGuid, NpgsqlConnection connection)
     {
