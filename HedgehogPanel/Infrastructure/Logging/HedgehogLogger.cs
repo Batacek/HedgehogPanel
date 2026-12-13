@@ -4,22 +4,31 @@ using HedgehogPanel.Application.Contracts.Logging;
 
 namespace HedgehogPanel.Infrastructure.Logging;
 
+/// <summary>
+/// Writes to the log file and, for security events, to the database. Loggers are usually kept
+/// in static fields, made before or long after the application's database logger exists, so
+/// one made by <see cref="ForContext(Type)"/> looks the database logger up each time it records
+/// an event instead of keeping the one there was when it was made.
+/// </summary>
 public class HedgehogLogger : ILoggerService
 {
     private readonly FileLoggerService _fileLogger;
-    private readonly DatabaseLoggerService _dbLogger;
+    private readonly DatabaseLoggerService? _dbLogger;
 
-    private static DatabaseLoggerService? _dbLoggerInstance;
+    private static volatile DatabaseLoggerService? _dbLoggerInstance;
 
+    /// <param name="contextType">The class the log lines are attributed to.</param>
+    /// <param name="dbLogger">Where security events go; when null, the one given to <see cref="Initialize"/> at the time of each event.</param>
     public HedgehogLogger(Type contextType, DatabaseLoggerService? dbLogger = null)
     {
         _fileLogger = new FileLoggerService(contextType);
         _dbLogger = dbLogger;
     }
 
+    /// <summary>Sets the database logger that loggers without one of their own use from now on.</summary>
     public static void Initialize(DatabaseLoggerService dbLogger)
     {
-        _dbLoggerInstance = dbLogger;
+        _dbLoggerInstance = dbLogger ?? throw new ArgumentNullException(nameof(dbLogger));
     }
 
     public void Debug(string message, params object[] args) => _fileLogger.Debug(message, args);
@@ -34,13 +43,14 @@ public class HedgehogLogger : ILoggerService
     public async Task LogSecurityEventAsync(SecurityEvent securityEvent)
     {
         await _fileLogger.LogSecurityEventAsync(securityEvent);
-        
-        if (_dbLogger != null)
+
+        var dbLogger = _dbLogger ?? _dbLoggerInstance;
+        if (dbLogger != null)
         {
-            await _dbLogger.LogSecurityEventAsync(securityEvent);
+            await dbLogger.LogSecurityEventAsync(securityEvent);
         }
     }
 
-    public static ILoggerService ForContext<T>() => new HedgehogLogger(typeof(T), _dbLoggerInstance);
-    public static ILoggerService ForContext(Type type) => new HedgehogLogger(type, _dbLoggerInstance);
+    public static ILoggerService ForContext<T>() => new HedgehogLogger(typeof(T));
+    public static ILoggerService ForContext(Type type) => new HedgehogLogger(type);
 }
