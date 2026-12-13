@@ -68,8 +68,11 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         foreach (var table in new[] { "user_local_ids", "server_local_ids", "service_local_ids", "local_id_cursors" })
             Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{table}') IS NOT NULL"));
 
-        // Settings changed in the panel.
+        // Settings changed in the panel, and who may not stay signed in.
         Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.panel_settings') IS NOT NULL"));
+        foreach (var table in new[] { "users", "groups" })
+            Assert.True(await ScalarAsync<bool>(
+                $"SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = '{table}' AND column_name = 'stay_signed_in_denied')"));
 
         // The audit log's indexes.
         foreach (var index in new[] { "idx_user_security_events_time", "idx_user_security_events_username_time", "idx_user_security_events_ip_time" })
@@ -146,6 +149,8 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync("""
         DROP TABLE schema_migrations;
         DROP TABLE panel_settings;
+        ALTER TABLE users DROP COLUMN stay_signed_in_denied;
+        ALTER TABLE groups DROP COLUMN stay_signed_in_denied;
         DROP INDEX idx_user_security_events_time;
         DROP INDEX idx_user_security_events_username_time;
         DROP INDEX idx_user_security_events_ip_time;

@@ -138,7 +138,15 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
-Every request checks the session against its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Each ended session is recorded in the audit log as `Session.Revoked`. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+Every request checks the session against its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Each ended session is recorded in the audit log as `Session.Revoked`, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+
+A session lasts at most a fixed time from sign-in, 7 days by default, whatever happens in between. On the sign-in page, people can tick **Stay signed in** to keep the session after the browser closes; otherwise it ends with the browser too. An administrator sets this under **Settings → Sign-in sessions** (`GET`/`PUT /api/admin/settings/sessions`):
+
+- the lifetime, from 1 hour to 90 days;
+- whether anyone may stay signed in;
+- users and groups who may not, whatever the setting for everyone says (`PUT /api/admin/settings/sessions/users/{username}` or `/groups/{name}` with `{ "allowed": false }`).
+
+Changes apply to existing sessions too: a session older than a shortened lifetime ends, and so does a session that stays signed in for someone who may no longer. Each change is recorded in the audit log. Someone who asks to stay signed in but may not is signed in with a session that ends with the browser.
 
 The keys that protect the session cookie and the antiforgery tokens are kept in `Security__DataProtectionKeysPath` (`keys` next to the panel by default, readable only by the panel's account), so sessions survive a restart. Whoever has them can forge a session, so keep that directory out of backups and shared storage; deleting it signs everyone out. ASP.NET Core warns at startup that the keys are not encrypted: a key to encrypt them would have to be stored next to them, so the directory's permissions protect them instead.
 

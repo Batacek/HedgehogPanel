@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HedgehogPanel.API.Auth;
 
@@ -86,6 +87,12 @@ public static class AuthEndpoints
                 // Warmup cache - fire-and-forget (no await, no wrapper)
                 _ = dataProvider.WarmupAsync(account.Guid);
 
+                // A session lasts the lifetime set in the panel from now; it outlives the browser only
+                // when the user asked to stay signed in and may.
+                var settings = ctx.RequestServices.GetRequiredService<IPanelSettings>();
+                var started = ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+                var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, session);
+
                 var claims = new List<Claim>
                 {
                     // FullName is empty, never null, for an account without names, such as one from the setup.
@@ -93,7 +100,9 @@ public static class AuthEndpoints
                     new Claim(ClaimTypes.NameIdentifier, account.Guid.ToString()),
                     new Claim("username", account.Username),
                     new Claim("guid", account.Guid.ToString()),
-                    new Claim(SessionStamp.ClaimType, SessionStamp.Of(session))
+                    new Claim(SessionStamp.ClaimType, SessionStamp.Of(session)),
+                    new Claim(SessionPolicy.StartedClaimType, SessionPolicy.FormatStarted(started)),
+                    new Claim(SessionPolicy.PersistentClaimType, staySignedIn ? "true" : "false")
                 };
                 
                 // The role comes from the same state as the stamp, so the two always agree.
@@ -107,8 +116,11 @@ public static class AuthEndpoints
                 var principal = new ClaimsPrincipal(identity);
                 var authProps = new AuthenticationProperties
                 {
-                    IsPersistent = true,
-                    AllowRefresh = true
+                    IsPersistent = staySignedIn,
+                    IssuedUtc = started,
+                    ExpiresUtc = SessionPolicy.EndsAt(started, settings),
+                    // A fixed end: using the session does not move it.
+                    AllowRefresh = false
                 };
                 await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, authProps);
 
@@ -128,7 +140,7 @@ public static class AuthEndpoints
 
                 // The session lives only in the HttpOnly cookie, so nothing in the response body
                 // can be read and carried off by a script on the page.
-                return Results.Ok(new { success = true, lockoutTimeRemaining = (string?)null });
+                return Results.Ok(new { success = true, staySignedIn, lockoutTimeRemaining = (string?)null });
             }
             catch (UnauthorizedAccessException)
             {
@@ -158,6 +170,12 @@ public static class AuthEndpoints
         })
         .AllowAnonymous()
         .RequireRateLimiting("LoginRateLimit");
+
+        // What the sign-in form offers, read before anyone is signed in. Whether an account may
+        // stay signed in is decided at sign-in; this only says whether anyone may.
+        endpoints.MapGet("/api/login/options", (IPanelSettings settings) =>
+            Results.Ok(new { staySignedInAllowed = settings.StaySignedInAllowed }))
+            .AllowAnonymous();
 
         // Logout API
         endpoints.MapPost("/api/logout", async (HttpContext ctx) =>
@@ -231,5 +249,5 @@ public static class AuthEndpoints
         return $"{(int)span.TotalMinutes:00}:{span.Seconds:00}";
     }
 
-    public record LoginRequest(string Username, string Password);
+    public record LoginRequest(string Username, string Password, bool? StaySignedIn = null);
 }

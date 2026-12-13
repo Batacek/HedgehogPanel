@@ -6,10 +6,12 @@ using HedgehogPanel.Domain.Entities;
 namespace HedgehogPanel.Application.Repositories;
 
 /// <summary>
-/// What a signed-in session depends on. When any of it changes, such as the password or
-/// membership in the admin group, sessions signed in before the change end.
+/// What a signed-in session depends on. When any of the first four change, such as the password
+/// or membership in the admin group, sessions signed in before the change end.
+/// <see cref="StaySignedInDenied"/> is whether the account, or a group it is in, may not keep a
+/// session after the browser closes; it ends only such sessions.
 /// </summary>
-public sealed record AccountSessionState(Guid Id, string Username, string PasswordHash, bool IsAdmin);
+public sealed record AccountSessionState(Guid Id, string Username, string PasswordHash, bool IsAdmin, bool StaySignedInDenied = false);
 
 public interface IAccountRepository
 {

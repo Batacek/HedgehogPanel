@@ -105,6 +105,11 @@ public sealed class SchemaMigrator
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                 updated_by UUID NULL
             );
+            """),
+
+        new(5, "Sessions: users and groups that may not stay signed in", """
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false;
+            ALTER TABLE groups ADD COLUMN IF NOT EXISTS stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false;
             """)
     ];
 

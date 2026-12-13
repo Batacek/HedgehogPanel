@@ -48,6 +48,11 @@
             <label for="password" id="lbl-password">Password</label>
             <input class="input" id="password" name="password" type="password" autocomplete="current-password" required />
           </div>
+          <!-- Shown only when the panel lets people stay signed in after closing the browser -->
+          <label class="check" id="stay-wrap" hidden>
+            <input type="checkbox" id="stay-signed-in" name="staySignedIn" />
+            <span id="lbl-stay">Stay signed in</span>
+          </label>
           <div id="error" class="error-msg" role="alert"></div>
           <button class="btn primary" type="submit" id="lbl-submit">Sign in</button>
         </form>
@@ -68,6 +73,7 @@
         sub:      'Enter your credentials to continue.',
         username: 'Username',
         password: 'Password',
+        stay:     'Stay signed in',
         submit:   'Sign in',
         help:     'Demo panel. Sign in with <code>admin</code> / <code>admin123</code>.',
         tagline:  'Infrastructure management, simplified.',
@@ -85,6 +91,7 @@
         sub:      'Zadejte přihlašovací údaje pro pokračení.',
         username: 'Uživatelské jméno',
         password: 'Heslo',
+        stay:     'Zůstat přihlášen',
         submit:   'Přihlásit se',
         help:     'Demo panel. Přihlaste se jako <code>admin</code> / <code>admin123</code>.',
         tagline:  'Správa infrastruktury, zjednodušeně.',
@@ -111,6 +118,7 @@
       document.getElementById('lbl-sub').textContent      = t.sub;
       document.getElementById('lbl-username').textContent = t.username;
       document.getElementById('lbl-password').textContent = t.password;
+      document.getElementById('lbl-stay').textContent     = t.stay;
       document.getElementById('lbl-submit').textContent   = t.submit;
       document.getElementById('lbl-help').innerHTML       = t.help;
       document.getElementById('lbl-tagline').innerHTML    = t.tagline;
@@ -137,6 +145,14 @@
           document.getElementById('lbl-help').hidden = status.mode !== 'Demo';
         })
         .catch(() => { /* the form works without it */ });
+
+      // Whether anyone may stay signed in; the panel still decides for each account at sign-in.
+      fetch('/api/login/options', { credentials: 'same-origin' })
+        .then(res => res.ok ? res.json() : null)
+        .then(options => {
+          if (options && options.staySignedInAllowed === true) document.getElementById('stay-wrap').hidden = false;
+        })
+        .catch(() => { /* without it, the session ends with the browser */ });
     });
 
     (function() {
@@ -180,6 +196,7 @@
         clearError();
         const username = document.getElementById('username').value.trim();
         const password = document.getElementById('password').value;
+        const staySignedIn = !document.getElementById('stay-wrap').hidden && document.getElementById('stay-signed-in').checked;
         if (!username || !password) { showError(i18n[currentLang].errBoth); return; }
 
         const xsrfToken = document.cookie.split('; ')
@@ -196,7 +213,7 @@
               'X-CSRF-Token': xsrfToken || ''
             },
             credentials: 'same-origin',
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({ username, password, staySignedIn })
           });
           if (res.ok) {
             window.location.href = '/';

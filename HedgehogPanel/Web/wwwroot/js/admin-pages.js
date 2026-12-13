@@ -1060,7 +1060,228 @@ const AdminSettingsPage = ({
   }), t("admin.settings.saved")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     onClick: save
-  }, t("btn.save"))), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+  }, t("btn.save"))), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+};
+
+/* Sessions: how long they last, whether users may stay signed in, and who may not.
+   Saved on their own, like the certificate authorities below. */
+const SessionSettingsCard = () => {
+  const t = useT();
+  const h = React.createElement;
+  const [hours, setHours] = React.useState("168");
+  const [allowed, setAllowed] = React.useState(true);
+  const [bounds, setBounds] = React.useState({
+    min: 1,
+    max: 2160
+  });
+  const [users, setUsers] = React.useState([]);
+  const [groups, setGroups] = React.useState([]);
+  const [kind, setKind] = React.useState("users");
+  const [name, setName] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState(null);
+  const apply = d => {
+    setHours(String(d.lifetimeHours));
+    setAllowed(!!d.staySignedInAllowed);
+    setBounds({
+      min: d.minLifetimeHours,
+      max: d.maxLifetimeHours
+    });
+    setUsers(d.deniedUsers || []);
+    setGroups(d.deniedGroups || []);
+  };
+  const load = React.useCallback(async () => {
+    const res = await window.__hh_api("/api/admin/settings/sessions").catch(() => null);
+    if (res && res.ok) apply(await res.json());
+  }, []);
+  React.useEffect(() => {
+    load();
+  }, [load]);
+  const flash = (tone, text) => {
+    setNote({
+      tone,
+      text
+    });
+    setTimeout(() => setNote(null), 5000);
+  };
+  const save = async e => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const n = parseInt(hours, 10);
+    const res = await window.__hh_api("/api/admin/settings/sessions", {
+      method: "PUT",
+      body: JSON.stringify({
+        lifetimeHours: Number.isFinite(n) ? n : null,
+        staySignedInAllowed: allowed
+      })
+    }).catch(() => null);
+    setBusy(false);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      apply(data);
+      flash("success", t("admin.settings.saved"));
+    } else {
+      flash("danger", data.error || t("admin.settings.save_failed"));
+    }
+  };
+  const setException = async (k, n, allow) => {
+    const res = await window.__hh_api(`/api/admin/settings/sessions/${k}/${encodeURIComponent(n)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        allowed: allow
+      })
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      if (!allow) setName("");
+      load();
+    } else {
+      flash("danger", data.error || t("admin.groups.action_failed", "The action failed."));
+    }
+  };
+  const add = e => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setException(kind, name.trim(), false);
+  };
+  const rows = [...users.map(u => ({
+    kind: "users",
+    key: "u" + u.id,
+    name: u.username
+  })), ...groups.map(g => ({
+    kind: "groups",
+    key: "g" + g.id,
+    name: g.name
+  }))];
+  return h("div", {
+    className: "card",
+    style: {
+      marginTop: 16
+    }
+  }, h("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("admin.sessions.title")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.sessions.h")), note && h("div", {
+    className: "note " + note.tone,
+    role: note.tone === "danger" ? "alert" : undefined,
+    style: {
+      marginBottom: 12
+    }
+  }, note.text), h("form", {
+    onSubmit: save
+  }, h("div", {
+    className: "form-grid",
+    style: {
+      marginTop: 12
+    }
+  }, h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "session-hours"
+  }, t("admin.sessions.lifetime")), h("input", {
+    className: "input",
+    id: "session-hours",
+    type: "number",
+    min: String(bounds.min),
+    max: String(bounds.max),
+    value: hours,
+    onChange: e => setHours(e.target.value)
+  }), h("span", {
+    className: "help"
+  }, t("admin.sessions.lifetime.h").replace("{max}", bounds.max))), h("div", {
+    className: "field",
+    style: {
+      justifyContent: "center"
+    }
+  }, h("label", {
+    className: "check"
+  }, h("input", {
+    type: "checkbox",
+    checked: allowed,
+    onChange: e => setAllowed(e.target.checked)
+  }), h("span", null, t("admin.sessions.allow"))))), h("div", {
+    style: {
+      display: "flex",
+      justifyContent: "flex-end",
+      marginTop: 12
+    }
+  }, h("button", {
+    className: "btn primary",
+    type: "submit",
+    disabled: busy
+  }, t("btn.save")))), h("h4", {
+    style: {
+      fontSize: 13.5,
+      margin: "18px 0 4px"
+    }
+  }, t("admin.sessions.denied")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: 0
+    }
+  }, t("admin.sessions.denied.h")), rows.length === 0 ? h("p", {
+    style: {
+      fontSize: 13,
+      color: "var(--text-mute)"
+    }
+  }, t("admin.sessions.denied.empty")) : h("table", {
+    className: "table",
+    style: {
+      marginBottom: 12
+    }
+  }, h("tbody", null, rows.map(r => h("tr", {
+    key: r.key
+  }, h("td", null, t(r.kind === "users" ? "admin.sessions.user" : "admin.sessions.group")), h("td", {
+    className: "mono"
+  }, r.name), h("td", {
+    className: "actions"
+  }, h("button", {
+    className: "btn ghost sm",
+    onClick: () => setException(r.kind, r.name, true)
+  }, t("admin.sessions.allow_again"))))))), h("form", {
+    onSubmit: add,
+    className: "form-grid",
+    style: {
+      gridTemplateColumns: "minmax(120px, 180px) 1fr auto",
+      alignItems: "end"
+    }
+  }, h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "session-except-kind"
+  }, t("admin.sessions.kind")), h("select", {
+    className: "select",
+    id: "session-except-kind",
+    value: kind,
+    onChange: e => setKind(e.target.value)
+  }, h("option", {
+    value: "users"
+  }, t("admin.sessions.user")), h("option", {
+    value: "groups"
+  }, t("admin.sessions.group")))), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "session-except-name"
+  }, t("admin.sessions.name")), h("input", {
+    className: "input",
+    id: "session-except-name",
+    value: name,
+    maxLength: 64,
+    onChange: e => setName(e.target.value)
+  })), h("button", {
+    className: "btn",
+    type: "submit"
+  }, t("admin.sessions.deny"))));
 };
 
 /* Certificate authorities whose certificates the panel accepts from daemons, besides pinned keys.

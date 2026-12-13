@@ -151,6 +151,7 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<PanelSettings>();
         builder.Services.AddSingleton<IPanelSettings>(sp => sp.GetRequiredService<PanelSettings>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<PanelSettings>());
+        builder.Services.AddSingleton<IStaySignedInRepository, StaySignedInRepository>();
 
         // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
         builder.Services.AddSingleton<PasswordPepper>();

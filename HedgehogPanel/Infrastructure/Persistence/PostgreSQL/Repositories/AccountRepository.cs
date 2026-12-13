@@ -243,14 +243,18 @@ public class AccountRepository : IAccountRepository
         const string sql = @"SELECT u.username, u.password_hash,
                                     EXISTS (SELECT 1 FROM user_groups ug
                                             JOIN groups g ON g.uuid = ug.group_uuid
-                                            WHERE ug.user_uuid = u.uuid AND lower(g.name) = 'admin')
+                                            WHERE ug.user_uuid = u.uuid AND lower(g.name) = 'admin'),
+                                    u.stay_signed_in_denied
+                                    OR EXISTS (SELECT 1 FROM user_groups ug
+                                               JOIN groups g ON g.uuid = ug.group_uuid
+                                               WHERE ug.user_uuid = u.uuid AND g.stay_signed_in_denied)
                              FROM users u WHERE u.uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", id);
         await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
         if (!await reader.ReadAsync()) return null;
 
-        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2));
+        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3));
     }
 
     private async Task<Group[]> LoadUserGroupsAsync(Guid userGuid, NpgsqlConnection connection)

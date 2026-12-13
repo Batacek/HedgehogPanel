@@ -50,7 +50,13 @@ public static class AuditEventDetails
         ["from"] = "from",
         ["to"] = "to",
         ["retentionDays"] = "retentionDays",
-        ["before"] = "before"
+        ["before"] = "before",
+        // Session settings and who may stay signed in.
+        ["lifetimeHours"] = "lifetimeHours",
+        ["previousLifetimeHours"] = "previousLifetimeHours",
+        ["staySignedInAllowed"] = "staySignedInAllowed",
+        ["previousStaySignedInAllowed"] = "previousStaySignedInAllowed",
+        ["allowed"] = "allowed"
     };
 
     /// <summary>
