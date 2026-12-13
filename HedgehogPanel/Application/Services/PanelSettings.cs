@@ -19,6 +19,15 @@ public interface IPanelSettings
 
     /// <summary>Checks and stores a new retention. Throws <see cref="ValidationException"/> for a value out of range.</summary>
     Task SetAuditRetentionDaysAsync(int days, Guid? updatedBy);
+
+    /// <summary>How long a session lasts from sign-in, whatever happens in between.</summary>
+    int SessionLifetimeHours { get; }
+
+    /// <summary>Whether users may stay signed in after the browser closes, unless denied one by one or by group.</summary>
+    bool StaySignedInAllowed { get; }
+
+    /// <summary>Checks and stores the session settings. Throws <see cref="ValidationException"/> for a lifetime out of range.</summary>
+    Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy);
 }
 
 /// <summary>
@@ -39,6 +48,16 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
     public const int MaxAuditRetentionDays = 3650;
 
+    public const string SessionLifetimeKey = "sessions.lifetime_hours";
+    public const string StaySignedInAllowedKey = "sessions.stay_signed_in_allowed";
+    public const int DefaultSessionLifetimeHours = 7 * 24;
+    public const int MinSessionLifetimeHours = 1;
+
+    /// <summary>The longest a session may last: 90 days.</summary>
+    public const int MaxSessionLifetimeHours = 90 * 24;
+
+    public const bool DefaultStaySignedInAllowed = true;
+
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
 
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(PanelSettings));
@@ -49,6 +68,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     // Bumped by every change made here, so a reload that started before it cannot undo it.
     private long _version;
     private int _auditRetentionDays = DefaultAuditRetentionDays;
+    private int _sessionLifetimeHours = DefaultSessionLifetimeHours;
+    private int _staySignedInAllowed = DefaultStaySignedInAllowed ? 1 : 0;
 
     public PanelSettings(IPanelSettingsRepository repository)
     {
@@ -56,6 +77,16 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     }
 
     public int AuditRetentionDays => Volatile.Read(ref _auditRetentionDays);
+
+    public int SessionLifetimeHours => Volatile.Read(ref _sessionLifetimeHours);
+
+    public bool StaySignedInAllowed => Volatile.Read(ref _staySignedInAllowed) == 1;
+
+    /// <summary>Why <paramref name="hours"/> is not an acceptable session lifetime, or null when it is.</summary>
+    public static string? CheckSessionLifetimeHours(int hours) =>
+        hours >= MinSessionLifetimeHours && hours <= MaxSessionLifetimeHours
+            ? null
+            : $"The session lifetime must be from {MinSessionLifetimeHours} to {MaxSessionLifetimeHours} hours.";
 
     /// <summary>Why <paramref name="days"/> is not an acceptable retention, or null when it is.</summary>
     public static string? CheckAuditRetentionDays(int days) =>
@@ -76,6 +107,21 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         }
     }
 
+    public async Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy)
+    {
+        var problem = CheckSessionLifetimeHours(lifetimeHours);
+        if (problem != null) throw new ValidationException(problem);
+
+        await _repository.SetAsync(SessionLifetimeKey, lifetimeHours.ToString(CultureInfo.InvariantCulture), updatedBy);
+        await _repository.SetAsync(StaySignedInAllowedKey, staySignedInAllowed ? "true" : "false", updatedBy);
+        lock (_lock)
+        {
+            _version++;
+            Volatile.Write(ref _sessionLifetimeHours, lifetimeHours);
+            Volatile.Write(ref _staySignedInAllowed, staySignedInAllowed ? 1 : 0);
+        }
+    }
+
     /// <summary>Reads every setting from the database.</summary>
     public async Task LoadAsync()
     {
@@ -84,11 +130,15 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
         var stored = await _repository.LoadAllAsync();
         var auditRetention = ReadInt(stored, AuditRetentionKey, DefaultAuditRetentionDays, CheckAuditRetentionDays);
+        var sessionLifetime = ReadInt(stored, SessionLifetimeKey, DefaultSessionLifetimeHours, CheckSessionLifetimeHours);
+        var staySignedIn = ReadBool(stored, StaySignedInAllowedKey, DefaultStaySignedInAllowed);
 
         lock (_lock)
         {
             if (version != _version) return; // changed here meanwhile; the next reload catches up
             Volatile.Write(ref _auditRetentionDays, auditRetention);
+            Volatile.Write(ref _sessionLifetimeHours, sessionLifetime);
+            Volatile.Write(ref _staySignedInAllowed, staySignedIn ? 1 : 0);
         }
     }
 
@@ -120,6 +170,17 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         {
             // Shutting down.
         }
+    }
+
+    private static bool ReadBool(IReadOnlyDictionary<string, string> stored, string key, bool fallback)
+    {
+        if (!stored.TryGetValue(key, out var text))
+            return fallback;
+        if (text == "true") return true;
+        if (text == "false") return false;
+
+        Logger.Warning("The stored panel setting {Key} is not acceptable ({Value}); using {Default}.", key, text, fallback);
+        return fallback;
     }
 
     private static int ReadInt(IReadOnlyDictionary<string, string> stored, string key, int fallback, Func<int, string?> check)
