@@ -172,6 +172,8 @@ The panel hashes passwords itself with bcrypt; the database only ever sees the h
 
 The panel records security events in `user_security_events`: sign-ins and failed attempts, lockouts, refused requests, attempts to reach the admin API, and changes made by administrators. Administrators read them with `GET /api/admin/audit`, newest first, one page at a time. Anyone else gets 403, and someone not signed in gets 401.
 
+A client can cause some events with every request: requests refused by the rate limits (`Security.RateLimited`) and attempts to reach the admin API without the right (`Security.UnauthorizedAccessAttempt`). These are recorded once per minute for each client address (and for each user, for the admin API), and at most 100 a minute in all. The rest are counted, and at the end of each minute one `Security.EventsSuppressed` event per kind gives their number and from how many addresses they came. A flood shows in the log without a database write for every request.
+
 | Parameter | Meaning |
 | --- | --- |
 | `eventType` | The exact type, such as `User.Login.Failed` |
