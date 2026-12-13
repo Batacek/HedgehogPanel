@@ -142,8 +142,10 @@ public class SecurityEventRepositoryTests
         var bobUnlocksAlice = await EventAsync("User.Unlocked", T0.AddMinutes(4), actor: bob, ip: "203.0.113.2",
             metadata: """{"username":"alice","unlockedIp":"198.51.100.9"}""");
 
-        Assert.Equal(new[] { failedAsNobody, failedAsAlice }, await IdsAsync(new SecurityEventFilter { EventType = "User.Login.Failed" }));
-        Assert.Empty(await IdsAsync(new SecurityEventFilter { EventType = "User.Login" })); // exact, not a prefix
+        Assert.Equal(new[] { failedAsNobody, failedAsAlice }, await IdsAsync(new SecurityEventFilter { EventTypes = ["User.Login.Failed"] }));
+        Assert.Empty(await IdsAsync(new SecurityEventFilter { EventTypes = ["User.Login"] })); // exact, not a prefix
+        Assert.Equal(new[] { bobUnlocksAlice, failedAsNobody, failedAsAlice, bobDeletesSomeone },
+            await IdsAsync(new SecurityEventFilter { EventTypes = ["User.Login.Failed", "User.Deleted", "User.Unlocked", "No.Such.Type"] }));
 
         // About the user or done by them.
         Assert.Equal(new[] { aliceLogin }, await IdsAsync(new SecurityEventFilter { UserId = alice }));
@@ -178,10 +180,10 @@ public class SecurityEventRepositoryTests
         var odd = await EventAsync("x' OR '1'='1", T0, ip: "1;DROP TABLE users", metadata: """{"username":"a' OR 'a'='a"}""");
         await EventAsync("User.Login.Success", T0.AddMinutes(1));
 
-        Assert.Empty(await IdsAsync(new SecurityEventFilter { EventType = "' OR '1'='1" }));
+        Assert.Empty(await IdsAsync(new SecurityEventFilter { EventTypes = ["' OR '1'='1"] }));
         Assert.Empty(await IdsAsync(new SecurityEventFilter { Username = "' OR 1=1 --" }));
         Assert.Empty(await IdsAsync(new SecurityEventFilter { IpAddress = "x'; DROP TABLE user_security_events; --" }));
-        Assert.Equal(new[] { odd }, await IdsAsync(new SecurityEventFilter { EventType = "x' OR '1'='1" }));
+        Assert.Equal(new[] { odd }, await IdsAsync(new SecurityEventFilter { EventTypes = ["x' OR '1'='1"] }));
         Assert.Equal(new[] { odd }, await IdsAsync(new SecurityEventFilter { Username = "a' OR 'a'='a" }));
         Assert.Equal(new[] { odd }, await IdsAsync(new SecurityEventFilter { IpAddress = "1;DROP TABLE users" }));
         Assert.Equal(2, (await IdsAsync(new SecurityEventFilter())).Count);
