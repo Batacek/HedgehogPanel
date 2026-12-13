@@ -16,8 +16,8 @@ public sealed record SecurityEventCursor(DateTime OccurredAtUtc, Guid Id);
 /// </summary>
 public sealed record SecurityEventFilter
 {
-    /// <summary>The exact event type, such as <c>User.Login.Failed</c>.</summary>
-    public string? EventType { get; init; }
+    /// <summary>Exact event types, such as <c>User.Login.Failed</c>; an event of any of them matches.</summary>
+    public IReadOnlyList<string>? EventTypes { get; init; }
 
     /// <summary>Events about this user or performed by them.</summary>
     public Guid? UserId { get; init; }
