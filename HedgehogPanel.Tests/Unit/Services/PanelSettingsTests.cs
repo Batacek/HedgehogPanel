@@ -103,6 +103,69 @@ public class PanelSettingsTests
     }
 
     [Fact]
+    public async Task SessionsLastSevenDays_AndStayingSignedInIsAllowed_ByDefault()
+    {
+        var settings = Settings();
+
+        await settings.LoadAsync();
+
+        Assert.Equal(168, settings.SessionLifetimeHours);
+        Assert.True(settings.StaySignedInAllowed);
+    }
+
+    [Fact]
+    public async Task StoredSessionSettings_AreUsed_AndOnesOutOfBoundsIgnored()
+    {
+        var stored = Settings(new() { [PanelSettings.SessionLifetimeKey] = "8", [PanelSettings.StaySignedInAllowedKey] = "false" });
+        var outOfBoundsRepository = new Mock<IPanelSettingsRepository>();
+        outOfBoundsRepository.Setup(r => r.LoadAllAsync()).ReturnsAsync(new Dictionary<string, string>
+        {
+            [PanelSettings.SessionLifetimeKey] = "2161",
+            [PanelSettings.StaySignedInAllowedKey] = "yes"
+        });
+        var outOfBounds = new PanelSettings(outOfBoundsRepository.Object);
+
+        await stored.LoadAsync();
+        await outOfBounds.LoadAsync();
+
+        Assert.Equal(8, stored.SessionLifetimeHours);
+        Assert.False(stored.StaySignedInAllowed);
+        Assert.Equal(PanelSettings.DefaultSessionLifetimeHours, outOfBounds.SessionLifetimeHours);
+        Assert.True(outOfBounds.StaySignedInAllowed);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(8, true)]
+    [InlineData(2160, true)]
+    public async Task ValidSessionSettings_AreStoredAndUsed(int hours, bool staySignedIn)
+    {
+        var settings = Settings();
+
+        await settings.SetSessionSettingsAsync(hours, staySignedIn, null);
+
+        Assert.Equal(hours, settings.SessionLifetimeHours);
+        Assert.Equal(staySignedIn, settings.StaySignedInAllowed);
+        _repository.Verify(r => r.SetAsync(PanelSettings.SessionLifetimeKey, hours.ToString(), null), Times.Once);
+        _repository.Verify(r => r.SetAsync(PanelSettings.StaySignedInAllowedKey, staySignedIn ? "true" : "false", null), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(2161)]
+    public async Task ASessionLifetimeOutOfBounds_IsRefused_AndNothingChanges(int hours)
+    {
+        var settings = Settings();
+
+        await Assert.ThrowsAsync<ValidationException>(() => settings.SetSessionSettingsAsync(hours, false, null));
+
+        Assert.Equal(PanelSettings.DefaultSessionLifetimeHours, settings.SessionLifetimeHours);
+        Assert.True(settings.StaySignedInAllowed);
+        _repository.Verify(r => r.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid?>()), Times.Never);
+    }
+
+    [Fact]
     public async Task AReloadThatStartedBeforeAChange_DoesNotUndoIt()
     {
         var slowLoad = new TaskCompletionSource<IReadOnlyDictionary<string, string>>();
