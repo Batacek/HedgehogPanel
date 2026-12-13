@@ -87,6 +87,15 @@ public sealed class SchemaMigrator
                 scope VARCHAR(100) PRIMARY KEY,
                 last_id SMALLINT NOT NULL DEFAULT 0
             );
+            """),
+
+        new(3, "Audit log: indexes for listing security events newest first, by username and by address", """
+            CREATE INDEX IF NOT EXISTS idx_user_security_events_time
+                ON user_security_events (occurred_at_utc DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_user_security_events_username_time
+                ON user_security_events ((metadata->>'username'), occurred_at_utc DESC);
+            CREATE INDEX IF NOT EXISTS idx_user_security_events_ip_time
+                ON user_security_events (ip_address, occurred_at_utc DESC);
             """)
     ];
 

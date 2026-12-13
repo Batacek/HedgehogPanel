@@ -168,6 +168,24 @@ The panel hashes passwords itself with bcrypt; the database only ever sees the h
 > With the pepper on, **back up the pepper file together with the database.** Without it nobody can sign in, and a new pepper cannot bring the old passwords back. The panel refuses to start rather than lock accounts out: when the pepper is turned off while passwords still depend on it, or when the pepper file is missing while such passwords exist.
 
 ---
+## Audit log
+
+The panel records security events in `user_security_events`: sign-ins and failed attempts, lockouts, refused requests, attempts to reach the admin API, and changes made by administrators. Administrators read them with `GET /api/admin/audit`, newest first, one page at a time. Anyone else gets 403, and someone not signed in gets 401.
+
+| Parameter | Meaning |
+| --- | --- |
+| `eventType` | The exact type, such as `User.Login.Failed` |
+| `userId` | Events about this user or performed by them |
+| `username` | The same for the account with this name, plus events that only name it, such as a failed sign-in with a name that has no account |
+| `success` | `true` or `false` |
+| `from`, `to` | ISO 8601 times; `from` is included, `to` is not. Without an offset the time is UTC. Write the `+` of an offset as `%2B` |
+| `ipAddress` | The client address exactly as recorded |
+| `limit` | Events per page, 1 to 200; 50 by default |
+| `cursor` | The `nextCursor` of the previous page. It is `null` on the last page |
+
+Each event shows its type, time, outcome, the user and the administrator involved, the client address, the user agent (cut to 512 characters), and `details`: the parts of the stored metadata the panel lists as safe to show. The user agent, the request path and a typed username come from the client as they were, so a page that shows them must escape them.
+
+---
 ## Connecting a daemon to the panel
 
 A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
