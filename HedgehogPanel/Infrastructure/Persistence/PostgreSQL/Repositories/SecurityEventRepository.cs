@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Persistence;
 using HedgehogPanel.Application.Repositories;
@@ -35,10 +36,10 @@ public class SecurityEventRepository : ISecurityEventRepository
         await using var cmd = new NpgsqlCommand { Connection = npgsqlConn };
         var conditions = new List<string>();
 
-        if (filter.EventType != null)
+        if (filter.EventTypes is { Count: > 0 } types)
         {
-            conditions.Add("e.event_type = @event_type");
-            cmd.Parameters.Add(new NpgsqlParameter("event_type", NpgsqlDbType.Text) { Value = filter.EventType });
+            conditions.Add("e.event_type = ANY(@event_types)");
+            cmd.Parameters.Add(new NpgsqlParameter("event_types", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = types.ToArray() });
         }
 
         if (filter.UserId.HasValue)
