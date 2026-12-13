@@ -27,7 +27,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IDataProvider dataProvider) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IDataProvider dataProvider) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -72,7 +72,10 @@ public static class AuthEndpoints
             try
             {
                 var account = await accountService.AuthenticateAsync(username, password);
-                if (account == null)
+                // Read after the password check, which may have upgraded the stored hash. The
+                // session is tied to this state and ends when it changes.
+                var session = account == null ? null : await accounts.GetSessionStateAsync(account.Guid);
+                if (account == null || session == null)
                 {
                     throw new UnauthorizedAccessException("Invalid username or password.");
                 }
@@ -86,11 +89,12 @@ public static class AuthEndpoints
                     new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName),
                     new Claim(ClaimTypes.NameIdentifier, account.Guid.ToString()),
                     new Claim("username", account.Username),
-                    new Claim("guid", account.Guid.ToString())
+                    new Claim("guid", account.Guid.ToString()),
+                    new Claim(SessionStamp.ClaimType, SessionStamp.Of(session))
                 };
                 
-                // Add role claims based on user groups
-                if (account.IsInGroup("admin"))
+                // The role comes from the same state as the stamp, so the two always agree.
+                if (session.IsAdmin)
                 {
                     claims.Add(new Claim(ClaimTypes.Role, "Admin"));
                 }
