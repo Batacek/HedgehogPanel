@@ -418,6 +418,29 @@ public class AccountRepositoryTests
         Assert.Null(await _repository.GetSessionStateAsync(Guid.NewGuid()));
     }
 
+    [Fact]
+    public async Task GetSessionStateAsync_SaysWhetherTheAccountOrOneOfItsGroupsMayNotStaySignedIn()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var free = TestDataBuilder.CreateTestAccount("stay_free", "stay_free@hedgehog.batacek.eu");
+        var denied = TestDataBuilder.CreateTestAccount("stay_denied", "stay_denied@hedgehog.batacek.eu");
+        var inGroup = TestDataBuilder.CreateTestAccount("stay_in_group", "stay_in_group@hedgehog.batacek.eu");
+        foreach (var account in new[] { free, denied, inGroup })
+            await _repository.CreateAsync(account, "hash");
+        await ExecuteAsync("""
+            UPDATE users SET stay_signed_in_denied = true WHERE uuid = @denied;
+            INSERT INTO groups (uuid, name, stay_signed_in_denied) VALUES ('20000000-0000-0000-0000-000000000001', 'contractors', true),
+                                                                          ('20000000-0000-0000-0000-000000000002', 'staff', false);
+            INSERT INTO user_groups (user_uuid, group_uuid, priority) VALUES
+                (@inGroup, '20000000-0000-0000-0000-000000000001', 10),
+                (@free, '20000000-0000-0000-0000-000000000002', 10);
+            """, ("denied", denied.Guid), ("inGroup", inGroup.Guid), ("free", free.Guid));
+
+        Assert.False((await _repository.GetSessionStateAsync(free.Guid))!.StaySignedInDenied);
+        Assert.True((await _repository.GetSessionStateAsync(denied.Guid))!.StaySignedInDenied);
+        Assert.True((await _repository.GetSessionStateAsync(inGroup.Guid))!.StaySignedInDenied);
+    }
+
     private async Task ExecuteAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
