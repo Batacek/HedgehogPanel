@@ -49,6 +49,7 @@ DROP TABLE IF EXISTS service_local_ids CASCADE;
 DROP TABLE IF EXISTS server_local_ids CASCADE;
 DROP TABLE IF EXISTS user_local_ids CASCADE;
 DROP TABLE IF EXISTS local_id_cursors CASCADE;
+DROP TABLE IF EXISTS panel_settings CASCADE;
 */
 
 -- Users
@@ -270,6 +271,15 @@ CREATE TABLE local_id_cursors (
                        last_id SMALLINT NOT NULL DEFAULT 0
 );
 
+-- Settings administrators change in the panel, one row per setting. A setting without a row
+-- has its default; updated_by is the administrator who changed it last.
+CREATE TABLE panel_settings (
+                       key VARCHAR(100) PRIMARY KEY,
+                       value TEXT NOT NULL,
+                       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                       updated_by UUID NULL
+);
+
 -- The schema version this file describes. The panel applies newer migrations itself, or
 -- `dotnet HedgehogPanel.dll migrate` does with a role that may change the schema.
 CREATE TABLE schema_migrations (
@@ -280,7 +290,8 @@ CREATE TABLE schema_migrations (
 INSERT INTO schema_migrations (version, description)
 VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trusted certificate authorities'),
        (2, 'Short addresses: local numbers and labels of users, servers and services'),
-       (3, 'Audit log: indexes for listing security events newest first, by username and by address');
+       (3, 'Audit log: indexes for listing security events newest first, by username and by address'),
+       (4, 'Panel settings that administrators change in the panel');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
