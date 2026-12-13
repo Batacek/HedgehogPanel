@@ -7,6 +7,7 @@ using HedgehogPanel.Application.Persistence;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Persistence.Store;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Exceptions;
 using HedgehogPanel.Domain.Exceptions;
@@ -157,7 +158,7 @@ public static class AdminEndpoints
             return ok ? Results.Ok(new { success = true }) : Results.NotFound(new { error = "User not found." });
         }).RequireAuthorization();
 
-        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest req, IAccountLockoutService lockoutService) =>
+        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
         {
             if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
             if (string.IsNullOrWhiteSpace(req?.ClientIp)) return Results.BadRequest(new { error = "Client IP required" });
@@ -167,7 +168,8 @@ public static class AdminEndpoints
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
-            await lockoutService.UnlockAccountAsync(username.Trim(), req.ClientIp.Trim());
+            // Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
+            await lockoutService.UnlockAccountAsync(username.Trim(), ClientNetwork.KeyOf(req.ClientIp, config.Security.RateLimit));
 
             await Logger.LogSecurityEventAsync(new SecurityEvent(
                 "User.Unlocked",
