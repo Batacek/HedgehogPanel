@@ -124,6 +124,26 @@ public class SecurityEventRepository : ISecurityEventRepository
         return events;
     }
 
+    public async Task<int> DeleteOlderThanAsync(DateTime cutoffUtc, int batchSize)
+    {
+        if (batchSize < 1) throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "The batch size must be at least 1.");
+
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        const string sql = """
+            DELETE FROM user_security_events
+            WHERE id IN (SELECT id FROM user_security_events
+                         WHERE occurred_at_utc < @cutoff
+                         ORDER BY occurred_at_utc
+                         LIMIT @batch)
+            """;
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.Add(Timestamp("cutoff", cutoffUtc));
+        cmd.Parameters.Add(new NpgsqlParameter("batch", NpgsqlDbType.Integer) { Value = batchSize });
+        return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync());
+    }
+
     /// <summary>A point in time compared with <c>occurred_at_utc</c>. It must be in UTC, so no
     /// server time zone can shift it.</summary>
     private static NpgsqlParameter Timestamp(string name, DateTime value)
