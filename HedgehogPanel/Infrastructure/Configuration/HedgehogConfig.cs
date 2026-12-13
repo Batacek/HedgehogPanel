@@ -205,6 +205,16 @@ public class RateLimitConfig
     /// images and pages. One page load fetches about twenty.
     /// </summary>
     public int StaticFilesPerMinute { get; set; } = 600;
+
+    /// <summary>
+    /// Counts all addresses of one IPv6 network as one client, for the request limits, the
+    /// sign-in and setup limits, lockouts and the throttle of the audit log. Off by default:
+    /// everyone in a shared network, such as an office, then shares the limits.
+    /// </summary>
+    public bool GroupIpv6Networks { get; set; } = false;
+
+    /// <summary>The size of that network, 32 to 128; a /64 is the usual size for one connection.</summary>
+    public int Ipv6PrefixLength { get; set; } = 64;
 }
 
 /// <summary>
