@@ -145,6 +145,12 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
         builder.Services.AddSingleton<ISecurityEventRepository, SecurityEventRepository>();
 
+        // Settings administrators change in the panel, loaded before the first request.
+        builder.Services.AddSingleton<IPanelSettingsRepository, PanelSettingsRepository>();
+        builder.Services.AddSingleton<PanelSettings>();
+        builder.Services.AddSingleton<IPanelSettings>(sp => sp.GetRequiredService<PanelSettings>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<PanelSettings>());
+
         // Loaded as a hosted service, so a pepper setting that would lock accounts out stops startup.
         builder.Services.AddSingleton<PasswordPepper>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<PasswordPepper>());
@@ -258,6 +264,7 @@ public static class HedgehogStartupExtensions
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<SecurityEventThrottle>();
         builder.Services.AddHostedService<SecurityEventThrottleFlush>();
+        builder.Services.AddHostedService<AuditLogRetention>();
         builder.Services.AddSingleton<ILockoutSettings, LockoutSettings>();
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
