@@ -187,6 +187,8 @@ A client can cause some events with every request: requests refused by the rate 
 | `limit` | Events per page, 1 to 200; 50 by default |
 | `cursor` | The `nextCursor` of the previous page. It is `null` on the last page |
 
+Events are kept for 365 days by default; an administrator changes it under **Settings → Audit log** (`GET`/`PUT /api/admin/settings/audit`). It can be 0, which keeps events for good, or from 30 to 3650 days: no shorter, so an administrator's account in the wrong hands cannot erase the traces of what it did by shortening it. Older events are deleted every hour, in batches. Each change of the retention is recorded as `Security.AuditRetentionUpdated`, and each run that deletes something as `Audit.Pruned`, with how many events and up to when.
+
 Each event shows its type, time, outcome, the user and the administrator involved, the client address, the user agent (cut to 512 characters), and `details`: the parts of the stored metadata the panel lists as safe to show. The user agent, the request path and a typed username come from the client as they were, so a page that shows them must escape them.
 
 ---
