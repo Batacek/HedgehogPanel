@@ -275,7 +275,11 @@ public static class HedgehogStartupExtensions
                 options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
                 options.SlidingExpiration = true;
+                // Every cookie is checked against its account, so a deleted, locked or changed
+                // account loses its sessions at once.
+                options.EventsType = typeof(SessionCookieEvents);
             });
+        builder.Services.AddSingleton<SessionCookieEvents>();
 
         builder.Services.AddAuthorization(options =>
         {

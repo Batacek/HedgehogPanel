@@ -138,6 +138,8 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
+Every request checks the session against its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Each ended session is recorded in the audit log as `Session.Revoked`. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+
 The keys that protect the session cookie and the antiforgery tokens are kept in `Security__DataProtectionKeysPath` (`keys` next to the panel by default, readable only by the panel's account), so sessions survive a restart. Whoever has them can forge a session, so keep that directory out of backups and shared storage; deleting it signs everyone out. ASP.NET Core warns at startup that the keys are not encrypted: a key to encrypt them would have to be stored next to them, so the directory's permissions protect them instead.
 
 ### Request limits

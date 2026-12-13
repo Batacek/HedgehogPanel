@@ -388,6 +388,45 @@ public class AccountRepositoryTests
         Assert.True(result);
     }
 
+    [Fact]
+    public async Task GetSessionStateAsync_ReadsWhatASessionDependsOn()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var plain = TestDataBuilder.CreateTestAccount("session_plain", "session_plain@hedgehog.batacek.eu");
+        var admin = TestDataBuilder.CreateTestAccount("session_admin", "session_admin@hedgehog.batacek.eu");
+        var otherCase = TestDataBuilder.CreateTestAccount("session_case", "session_case@hedgehog.batacek.eu");
+        await _repository.CreateAsync(plain, "hash-plain");
+        await _repository.CreateAsync(admin, "hash-admin");
+        await _repository.CreateAsync(otherCase, "hash-case");
+        await ExecuteAsync("""
+            INSERT INTO groups (uuid, name) VALUES ('10000000-0000-0000-0000-000000000001', 'admin'),
+                                                   ('10000000-0000-0000-0000-000000000002', 'Admin'),
+                                                   ('10000000-0000-0000-0000-000000000003', 'admins');
+            INSERT INTO user_groups (user_uuid, group_uuid, priority) VALUES
+                (@admin, '10000000-0000-0000-0000-000000000001', 100),
+                (@case, '10000000-0000-0000-0000-000000000002', 100),
+                (@plain, '10000000-0000-0000-0000-000000000003', 100);
+            """, ("admin", admin.Guid), ("case", otherCase.Guid), ("plain", plain.Guid));
+
+        var plainState = await _repository.GetSessionStateAsync(plain.Guid);
+        var adminState = await _repository.GetSessionStateAsync(admin.Guid);
+        var caseState = await _repository.GetSessionStateAsync(otherCase.Guid);
+
+        Assert.Equal(new AccountSessionState(plain.Guid, "session_plain", "hash-plain", false), plainState); // "admins" is another group
+        Assert.Equal(new AccountSessionState(admin.Guid, "session_admin", "hash-admin", true), adminState);
+        Assert.True(caseState!.IsAdmin); // as at sign-in, the group name is matched without regard to case
+        Assert.Null(await _repository.GetSessionStateAsync(Guid.NewGuid()));
+    }
+
+    private async Task ExecuteAsync(string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private class TestConnectionFactory : IDbConnectionFactory
     {
         private readonly string _connectionString;
