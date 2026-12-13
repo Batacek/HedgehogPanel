@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using Xunit;
@@ -56,7 +57,7 @@ public class AuditLogQueryTests
         var query = Accepted(eventType: " User.Login.Failed ", userId: user.ToString(), username: "alice", success: "False",
             from: "2026-12-01T00:00:00Z", to: "2026-12-07T10:30:00+01:00", ipAddress: "203.0.113.7", limit: "25");
 
-        Assert.Equal("User.Login.Failed", query.Filter.EventType);
+        Assert.Equal(new[] { "User.Login.Failed" }, query.Filter.EventTypes);
         Assert.Equal(user, query.Filter.UserId);
         Assert.Equal("alice", query.Filter.Username);
         Assert.False(query.Filter.Success);
@@ -90,6 +91,24 @@ public class AuditLogQueryTests
     {
         Assert.Contains("from", Refused(from: given));
         Assert.Contains("to", Refused(to: given));
+    }
+
+    [Fact]
+    public void SeveralEventTypes_SeparatedByCommas_AreAllTaken_OnceEach()
+    {
+        var query = Accepted(eventType: "User.Login.Failed, User.Login.Blocked,,User.Login.Failed ,");
+
+        Assert.Equal(new[] { "User.Login.Failed", "User.Login.Blocked" }, query.Filter.EventTypes);
+        Assert.Null(Accepted(eventType: " , ,").Filter.EventTypes);
+    }
+
+    [Fact]
+    public void TooManyEventTypes_OrOneTooLong_AreRefused()
+    {
+        var many = string.Join(",", Enumerable.Range(0, AuditLogQuery.MaxEventTypes + 1).Select(i => $"Type.{i}"));
+        Assert.Contains("eventType", Refused(eventType: many));
+        Accepted(eventType: string.Join(",", Enumerable.Range(0, AuditLogQuery.MaxEventTypes).Select(i => $"Type.{i}")));
+        Assert.Contains("eventType", Refused(eventType: "User.Login.Failed," + new string('E', AuditLogQuery.MaxEventTypeLength + 1)));
     }
 
     [Fact]
@@ -148,7 +167,7 @@ public class AuditLogQueryTests
     {
         var query = Accepted(eventType: "x' OR '1'='1", username: "a'--", ipAddress: "1;DROP");
 
-        Assert.Equal("x' OR '1'='1", query.Filter.EventType);
+        Assert.Equal(new[] { "x' OR '1'='1" }, query.Filter.EventTypes);
         Assert.Equal("a'--", query.Filter.Username);
         Assert.Equal("1;DROP", query.Filter.IpAddress);
     }
