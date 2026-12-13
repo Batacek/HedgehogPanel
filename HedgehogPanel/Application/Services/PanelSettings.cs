@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Application.Exceptions;
+using HedgehogPanel.Application.Repositories;
+using HedgehogPanel.Infrastructure.Logging;
+using Microsoft.Extensions.Hosting;
+
+namespace HedgehogPanel.Application.Services;
+
+/// <summary>Settings administrators change in the panel. Reading them never waits for the database.</summary>
+public interface IPanelSettings
+{
+    /// <summary>How many days security events stay in the audit log; 0 keeps them for good.</summary>
+    int AuditRetentionDays { get; }
+
+    /// <summary>Checks and stores a new retention. Throws <see cref="ValidationException"/> for a value out of range.</summary>
+    Task SetAuditRetentionDaysAsync(int days, Guid? updatedBy);
+}
+
+/// <summary>
+/// Keeps the settings in memory, loaded from the database before the panel serves requests and
+/// read again every minute, so a change made elsewhere arrives without a restart. A stored
+/// value that is no longer acceptable is ignored in favour of the default, with a warning.
+/// </summary>
+public sealed class PanelSettings : BackgroundService, IPanelSettings
+{
+    public const string AuditRetentionKey = "audit.retention_days";
+    public const int DefaultAuditRetentionDays = 365;
+
+    /// <summary>
+    /// The shortest retention. An administrator's account in the wrong hands could otherwise
+    /// erase the traces of what it did by shortening the retention.
+    /// </summary>
+    public const int MinAuditRetentionDays = 30;
+
+    public const int MaxAuditRetentionDays = 3650;
+
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
+
+    private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(PanelSettings));
+
+    private readonly IPanelSettingsRepository _repository;
+    private readonly object _lock = new();
+
+    // Bumped by every change made here, so a reload that started before it cannot undo it.
+    private long _version;
+    private int _auditRetentionDays = DefaultAuditRetentionDays;
+
+    public PanelSettings(IPanelSettingsRepository repository)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+    }
+
+    public int AuditRetentionDays => Volatile.Read(ref _auditRetentionDays);
+
+    /// <summary>Why <paramref name="days"/> is not an acceptable retention, or null when it is.</summary>
+    public static string? CheckAuditRetentionDays(int days) =>
+        days == 0 || (days >= MinAuditRetentionDays && days <= MaxAuditRetentionDays)
+            ? null
+            : $"The retention must be 0 (keep events for good) or from {MinAuditRetentionDays} to {MaxAuditRetentionDays} days.";
+
+    public async Task SetAuditRetentionDaysAsync(int days, Guid? updatedBy)
+    {
+        var problem = CheckAuditRetentionDays(days);
+        if (problem != null) throw new ValidationException(problem);
+
+        await _repository.SetAsync(AuditRetentionKey, days.ToString(CultureInfo.InvariantCulture), updatedBy);
+        lock (_lock)
+        {
+            _version++;
+            Volatile.Write(ref _auditRetentionDays, days);
+        }
+    }
+
+    /// <summary>Reads every setting from the database.</summary>
+    public async Task LoadAsync()
+    {
+        long version;
+        lock (_lock) version = _version;
+
+        var stored = await _repository.LoadAllAsync();
+        var auditRetention = ReadInt(stored, AuditRetentionKey, DefaultAuditRetentionDays, CheckAuditRetentionDays);
+
+        lock (_lock)
+        {
+            if (version != _version) return; // changed here meanwhile; the next reload catches up
+            Volatile.Write(ref _auditRetentionDays, auditRetention);
+        }
+    }
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Before the panel serves requests: a setting that tightens security must hold from the start.
+        await LoadAsync();
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(RefreshInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                try
+                {
+                    await LoadAsync();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warning(ex, "Could not reload the panel settings; the ones in memory stay.");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+    }
+
+    private static int ReadInt(IReadOnlyDictionary<string, string> stored, string key, int fallback, Func<int, string?> check)
+    {
+        if (!stored.TryGetValue(key, out var text))
+            return fallback;
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && check(value) == null)
+            return value;
+
+        Logger.Warning("The stored panel setting {Key} is not acceptable ({Value}); using {Default}.", key, text, fallback);
+        return fallback;
+    }
+}

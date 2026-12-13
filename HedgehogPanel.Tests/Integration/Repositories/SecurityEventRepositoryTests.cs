@@ -225,6 +225,27 @@ public class SecurityEventRepositoryTests
     }
 
     [Fact]
+    public async Task DeletingOldEvents_TakesOnlyThoseBeforeTheCutoff_OldestFirst_InBatches()
+    {
+        await _db.CleanDatabaseAsync();
+        var oldest = await EventAsync("User.Login.Failed", T0.AddDays(-40));
+        var old = await EventAsync("User.Login.Failed", T0.AddDays(-35));
+        var atCutoff = await EventAsync("User.Login.Failed", T0.AddDays(-30));
+        var recent = await EventAsync("User.Login.Success", T0.AddDays(-1));
+
+        Assert.Equal(1, await _repository.DeleteOlderThanAsync(T0.AddDays(-30), 1));
+        Assert.DoesNotContain(oldest, await IdsAsync(new SecurityEventFilter()));
+        Assert.Equal(1, await _repository.DeleteOlderThanAsync(T0.AddDays(-30), 10));
+        Assert.Equal(0, await _repository.DeleteOlderThanAsync(T0.AddDays(-30), 10));
+
+        Assert.Equal(new[] { recent, atCutoff }, await IdsAsync(new SecurityEventFilter()));
+        Assert.DoesNotContain(old, await IdsAsync(new SecurityEventFilter()));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _repository.DeleteOlderThanAsync(T0, 0));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _repository.DeleteOlderThanAsync(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Unspecified), 10));
+    }
+
+    [Fact]
     public async Task ATimeNotInUtc_IsRefused_SoNoTimeZoneCanShiftIt()
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>

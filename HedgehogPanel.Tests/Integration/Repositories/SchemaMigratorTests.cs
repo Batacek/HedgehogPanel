@@ -68,6 +68,9 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         foreach (var table in new[] { "user_local_ids", "server_local_ids", "service_local_ids", "local_id_cursors" })
             Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{table}') IS NOT NULL"));
 
+        // Settings changed in the panel.
+        Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.panel_settings') IS NOT NULL"));
+
         // The audit log's indexes.
         foreach (var index in new[] { "idx_user_security_events_time", "idx_user_security_events_username_time", "idx_user_security_events_ip_time" })
             Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{index}') IS NOT NULL"));
@@ -142,6 +145,7 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     /// <summary>The schema as it was before the panel recorded versions.</summary>
     private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync("""
         DROP TABLE schema_migrations;
+        DROP TABLE panel_settings;
         DROP INDEX idx_user_security_events_time;
         DROP INDEX idx_user_security_events_username_time;
         DROP INDEX idx_user_security_events_ip_time;

@@ -73,4 +73,11 @@ public interface ISecurityEventRepository
     /// <paramref name="limit"/> of them (1 to <see cref="MaxLimit"/>).
     /// </summary>
     Task<IReadOnlyList<SecurityEventRecord>> ListAsync(SecurityEventFilter filter, int limit);
+
+    /// <summary>
+    /// Deletes the oldest events from before <paramref name="cutoffUtc"/>, at most
+    /// <paramref name="batchSize"/> of them, so one call never holds the table for long.
+    /// </summary>
+    /// <returns>How many were deleted; fewer than the batch size means none older are left.</returns>
+    Task<int> DeleteOlderThanAsync(DateTime cutoffUtc, int batchSize);
 }

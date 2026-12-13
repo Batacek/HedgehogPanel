@@ -45,7 +45,12 @@ public static class AuditEventDetails
         ["type"] = "type",
         ["count"] = "count",
         ["addresses"] = "addresses",
-        ["windowSeconds"] = "windowSeconds"
+        ["windowSeconds"] = "windowSeconds",
+        // Changes to panel settings, and deleting old events.
+        ["from"] = "from",
+        ["to"] = "to",
+        ["retentionDays"] = "retentionDays",
+        ["before"] = "before"
     };
 
     /// <summary>

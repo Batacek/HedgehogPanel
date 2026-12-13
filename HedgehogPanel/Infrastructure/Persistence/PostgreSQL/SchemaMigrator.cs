@@ -96,6 +96,15 @@ public sealed class SchemaMigrator
                 ON user_security_events ((metadata->>'username'), occurred_at_utc DESC);
             CREATE INDEX IF NOT EXISTS idx_user_security_events_ip_time
                 ON user_security_events (ip_address, occurred_at_utc DESC);
+            """),
+
+        new(4, "Panel settings that administrators change in the panel", """
+            CREATE TABLE IF NOT EXISTS panel_settings (
+                key VARCHAR(100) PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_by UUID NULL
+            );
             """)
     ];
 
