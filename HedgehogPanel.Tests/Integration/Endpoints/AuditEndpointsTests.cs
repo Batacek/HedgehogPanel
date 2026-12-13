@@ -64,6 +64,8 @@ public class AuditEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
         Assert.Equal(new[] { failedAsAlice },
             Ids(await GetAsync(client, $"{Route}?eventType=User.Login.Failed")));
         Assert.Equal(new[] { lockout, failedAsAlice },
+            Ids(await GetAsync(client, $"{Route}?eventType=User.Login.Failed,Security.AccountLockout")));
+        Assert.Equal(new[] { lockout, failedAsAlice },
             Ids(await GetAsync(client, $"{Route}?username=alice&ipAddress=198.51.100.9")));
         Assert.Equal(new[] { failedAsAlice },
             Ids(await GetAsync(client, $"{Route}?username=alice&success=false")));
