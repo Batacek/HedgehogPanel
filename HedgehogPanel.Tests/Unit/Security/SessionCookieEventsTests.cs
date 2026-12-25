@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
@@ -17,13 +18,15 @@ using Xunit;
 
 namespace HedgehogPanel.Tests.Unit.Security;
 
-/// <summary>Checking a session cookie against the current state of its account.</summary>
+/// <summary>Checking a session cookie against its stored session and the current state of its account.</summary>
 public class SessionCookieEventsTests
 {
     private static readonly Guid Id = Guid.NewGuid();
+    private static readonly Guid SessionId = Guid.NewGuid();
     private static readonly AccountSessionState Admin = new(Id, "alice", "hh1$hash", IsAdmin: true);
 
     private readonly Mock<IAccountRepository> _accounts = new();
+    private readonly Mock<IUserSessionRepository> _sessions = new();
     private readonly Mock<IAuthenticationService> _authentication = new();
     private readonly Mock<IPanelSettings> _settings = new();
     private readonly SecurityEventThrottle _throttle = new();
@@ -44,19 +47,32 @@ public class SessionCookieEventsTests
         var context = new CookieValidatePrincipalContext(http, scheme, new CookieAuthenticationOptions(),
             new AuthenticationTicket(principal, CookieAuthenticationDefaults.AuthenticationScheme));
 
-        await new SessionCookieEvents(_accounts.Object, _settings.Object, _throttle, _time).ValidatePrincipal(context);
+        await Events().ValidatePrincipal(context);
         return context;
     }
+
+    private SessionCookieEvents Events() => new(_accounts.Object, _sessions.Object, _settings.Object, _throttle, _time);
 
     private Claim[] SignedInAs(AccountSessionState state, bool staySignedIn = false, TimeSpan? ago = null) =>
     [
         new("guid", state.Id.ToString()),
         new(SessionStamp.ClaimType, SessionStamp.Of(state)),
+        new(SessionPolicy.IdClaimType, SessionId.ToString()),
         new(SessionPolicy.StartedClaimType, SessionPolicy.FormatStarted(_time.GetUtcNow() - (ago ?? TimeSpan.FromMinutes(5)))),
         new(SessionPolicy.PersistentClaimType, staySignedIn ? "true" : "false")
     ];
 
-    private void Current(AccountSessionState? state) => _accounts.Setup(a => a.GetSessionStateAsync(Id)).ReturnsAsync(state);
+    /// <summary>What the database holds: the account, and its session unless a test says otherwise.</summary>
+    private void Current(AccountSessionState? state) =>
+        Stored(state is { Session: null } ? state with { Session = new StoredSession(_time.GetUtcNow()) } : state);
+
+    private void Stored(AccountSessionState? state) => _accounts.Setup(a => a.GetSessionStateAsync(Id, SessionId)).ReturnsAsync(state);
+
+    private void AssertRevoked(string reason) =>
+        _sessions.Verify(s => s.RevokeAsync(SessionId, Id, reason, _time.GetUtcNow()), Times.Once);
+
+    private void AssertNothingRevoked() =>
+        _sessions.Verify(s => s.RevokeAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>()), Times.Never);
 
     private void AssertKept(CookieValidatePrincipalContext context)
     {
@@ -84,6 +100,7 @@ public class SessionCookieEventsTests
         Current(null);
 
         AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+        AssertNothingRevoked(); // its sessions went with it
     }
 
     [Fact]
@@ -92,6 +109,7 @@ public class SessionCookieEventsTests
         Current(Admin with { IsAdmin = false });
 
         AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+        AssertRevoked("account changed");
     }
 
     [Fact]
@@ -126,6 +144,7 @@ public class SessionCookieEventsTests
         Current(locked);
 
         AssertEnded(await ValidateAsync(SignedInAs(locked)));
+        AssertRevoked("account locked");
     }
 
     [Fact]
@@ -134,7 +153,7 @@ public class SessionCookieEventsTests
         Current(Admin);
 
         AssertEnded(await ValidateAsync([new Claim("guid", Id.ToString())]));
-        _accounts.Verify(a => a.GetSessionStateAsync(It.IsAny<Guid>()), Times.Never);
+        _accounts.Verify(a => a.GetSessionStateAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Theory]
@@ -146,7 +165,10 @@ public class SessionCookieEventsTests
     public async Task ACookieWithoutAValidStart_FromBeforeSessionsHadALifetime_IsEnded(string? started)
     {
         Current(Admin);
-        var claims = new List<Claim> { new("guid", Id.ToString()), new(SessionStamp.ClaimType, SessionStamp.Of(Admin)) };
+        var claims = new List<Claim>
+        {
+            new("guid", Id.ToString()), new(SessionStamp.ClaimType, SessionStamp.Of(Admin)), new(SessionPolicy.IdClaimType, SessionId.ToString())
+        };
         if (started != null) claims.Add(new Claim(SessionPolicy.StartedClaimType, started));
 
         AssertEnded(await ValidateAsync(claims));
@@ -167,7 +189,8 @@ public class SessionCookieEventsTests
         _settings.SetupGet(s => s.SessionLifetimeHours).Returns(8);
 
         AssertEnded(await ValidateAsync(SignedInAs(Admin, staySignedIn: true, ago: TimeSpan.FromHours(9))));
-        _accounts.Verify(a => a.GetSessionStateAsync(It.IsAny<Guid>()), Times.Never);
+        AssertRevoked("session too old");
+        _accounts.Verify(a => a.GetSessionStateAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Fact]
@@ -177,6 +200,7 @@ public class SessionCookieEventsTests
         _settings.SetupGet(s => s.StaySignedInAllowed).Returns(false);
 
         AssertEnded(await ValidateAsync(SignedInAs(Admin, staySignedIn: true)));
+        AssertRevoked("stay signed in not allowed");
     }
 
     [Fact]
@@ -229,17 +253,130 @@ public class SessionCookieEventsTests
         Current(Admin);
 
         AssertEnded(await ValidateAsync([new Claim("guid", Id.ToString()), new Claim(SessionStamp.ClaimType, SessionStamp.Of(other)),
+            new Claim(SessionPolicy.IdClaimType, SessionId.ToString()),
             new Claim(SessionPolicy.StartedClaimType, SessionPolicy.FormatStarted(_time.GetUtcNow()))]));
     }
 
     [Fact]
     public async Task WhenTheDatabaseFails_TheRequestIsSignedOut_ButTheCookieStays()
     {
-        _accounts.Setup(a => a.GetSessionStateAsync(Id)).ThrowsAsync(new DatabaseException("down", new Exception()));
+        _accounts.Setup(a => a.GetSessionStateAsync(Id, SessionId)).ThrowsAsync(new DatabaseException("down", new Exception()));
 
         var context = await ValidateAsync(SignedInAs(Admin));
 
         Assert.Null(context.Principal);
+        AssertNothingRevoked();
         _authentication.Verify(a => a.SignOutAsync(It.IsAny<HttpContext>(), It.IsAny<string?>(), It.IsAny<AuthenticationProperties?>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-a-guid")]
+    public async Task ACookieWithoutAValidSessionId_FromBeforeSessionsWereStored_IsEnded(string? sessionId)
+    {
+        Current(Admin);
+        var claims = SignedInAs(Admin).Where(c => c.Type != SessionPolicy.IdClaimType).ToList();
+        if (sessionId != null) claims.Add(new Claim(SessionPolicy.IdClaimType, sessionId));
+
+        AssertEnded(await ValidateAsync(claims));
+        _accounts.Verify(a => a.GetSessionStateAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ASessionThatIsNotStoredForTheAccount_IsOver()
+    {
+        Stored(Admin with { Session = null });
+
+        AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+        AssertNothingRevoked();
+    }
+
+    [Theory]
+    [InlineData("logout")]
+    [InlineData(null)]
+    public async Task ARevokedSession_IsOver_AndKeepsItsReason(string? reason)
+    {
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow(), Revoked: true, reason) });
+
+        AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+        AssertNothingRevoked();
+    }
+
+    [Fact]
+    public async Task WhenEndingTheStoredSessionFails_TheRequestIsStillRefused()
+    {
+        Current(Admin with { PasswordHash = "hh1$another" });
+        _sessions.Setup(s => s.RevokeAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset>()))
+            .ThrowsAsync(new DatabaseException("down", new Exception()));
+
+        AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+    }
+
+    [Theory]
+    [InlineData(59, false)]
+    [InlineData(60, true)]
+    public async Task ASessionInUse_IsRecordedAboutOnceAMinute(int secondsSinceLastSeen, bool recorded)
+    {
+        var now = _time.GetUtcNow();
+        Stored(Admin with { Session = new StoredSession(now.AddSeconds(-secondsSinceLastSeen)) });
+
+        AssertKept(await ValidateAsync(SignedInAs(Admin)));
+
+        _sessions.Verify(s => s.TouchAsync(SessionId, now, now.AddMinutes(-1)), recorded ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task ARequest_NeitherWaitsForNorFailsWith_TheLastSeenTime()
+    {
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow().AddHours(-1)) });
+
+        _sessions.Setup(s => s.TouchAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>()))
+            .Returns(new TaskCompletionSource().Task);
+        AssertKept(await ValidateAsync(SignedInAs(Admin)).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        _sessions.Setup(s => s.TouchAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>()))
+            .Throws(new DatabaseException("down", new Exception()));
+        AssertKept(await ValidateAsync(SignedInAs(Admin)));
+    }
+
+    [Theory]
+    [InlineData("/api/me", StatusCodes.Status401Unauthorized)]
+    [InlineData("/API/me", StatusCodes.Status401Unauthorized)]
+    [InlineData("/html/index.html", StatusCodes.Status302Found)]
+    [InlineData("/apiary", StatusCodes.Status302Found)]
+    public async Task SomeoneNotSignedIn_IsSentToTheLoginPage_ButAScriptGets401(string path, int expected)
+    {
+        var context = Refused(path);
+
+        await Events().RedirectToLogin(context);
+
+        AssertAnswer(context, expected);
+    }
+
+    [Theory]
+    [InlineData("/api/admin/users", StatusCodes.Status403Forbidden)]
+    [InlineData("/html/index.html", StatusCodes.Status302Found)]
+    public async Task SomeoneWithoutTheRight_IsRedirected_ButAScriptGets403(string path, int expected)
+    {
+        var context = Refused(path);
+
+        await Events().RedirectToAccessDenied(context);
+
+        AssertAnswer(context, expected);
+    }
+
+    private static RedirectContext<CookieAuthenticationOptions> Refused(string path)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Path = path;
+        var scheme = new AuthenticationScheme(CookieAuthenticationDefaults.AuthenticationScheme, null, typeof(CookieAuthenticationHandler));
+        return new RedirectContext<CookieAuthenticationOptions>(http, scheme, new CookieAuthenticationOptions(), new AuthenticationProperties(), "/elsewhere");
+    }
+
+    private static void AssertAnswer(RedirectContext<CookieAuthenticationOptions> context, int expected)
+    {
+        Assert.Equal(expected, context.Response.StatusCode);
+        Assert.Equal(expected == StatusCodes.Status302Found ? "/elsewhere" : string.Empty, context.Response.Headers.Location.ToString());
     }
 }
