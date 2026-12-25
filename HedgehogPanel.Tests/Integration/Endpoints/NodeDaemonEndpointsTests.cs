@@ -272,10 +272,6 @@ public class NodeDaemonEndpointsTests : IClassFixture<FakeDaemonWebApplicationFa
         return client;
     }
 
-    private static void AssertForbidden(HttpResponseMessage response)
-    {
-        Assert.True(
-            response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Redirect or HttpStatusCode.Found,
-            $"Expected 403 or redirect but got {(int)response.StatusCode}.");
-    }
+    private static void AssertForbidden(HttpResponseMessage response) =>
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 }
