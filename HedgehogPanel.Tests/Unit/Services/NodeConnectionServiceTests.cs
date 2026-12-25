@@ -194,9 +194,27 @@ public class NodeConnectionServiceTests
         ProbeReturns("2.0.0", ProtocolCompatibility.Full);
         _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
-        _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>())).ReturnsAsync(false);
+        _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>()))
+            .Callback(() => _nodes.Setup(n => n.GetByGuidAsync(node.Guid)).ReturnsAsync((Node?)null))
+            .ReturnsAsync(false);
 
         await Assert.ThrowsAsync<EntityNotFoundException>(() => _service.PairAsync(node.Guid, Code));
+    }
+
+    [Fact]
+    public async Task Pair_ANodeMovedMeanwhile_SaysThatItsAddressChanged()
+    {
+        var node = UnpairedNode();
+        ProbeReturns("2.0.0", ProtocolCompatibility.Full);
+        _daemons.Setup(d => d.RegisterAsync(node, Code, It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DaemonPairing(Guid.NewGuid(), "token"));
+        _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>())).ReturnsAsync(false);
+
+        var ex = await Assert.ThrowsAsync<DaemonException>(() => _service.PairAsync(node.Guid, Code));
+
+        Assert.Equal(DaemonFailure.AddressChanged, ex.Failure);
+        Assert.Contains("new code", ex.Message);
+        Assert.DoesNotContain(Code, ex.Message);
     }
 
     // ---------- ping ----------
