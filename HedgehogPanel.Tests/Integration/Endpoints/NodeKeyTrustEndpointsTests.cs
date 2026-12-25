@@ -194,8 +194,7 @@ public class NodeKeyTrustEndpointsTests : IClassFixture<FakeDaemonTlsWebApplicat
 
         var response = await client.PostAsJsonAsync($"/api/nodes/{node.Guid}/trust-key", new { fingerprint = Pin });
 
-        Assert.True(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Redirect or HttpStatusCode.Found,
-            $"Expected 403 or redirect but got {(int)response.StatusCode}.");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         _factory.Daemon.VerifyNoOtherCalls();
         Assert.Equal(OtherPin, (await Repository().GetByGuidAsync(node.Guid))!.DaemonKeyPin);
     }
