@@ -512,6 +512,40 @@ public class NodeRepositoryTests
     }
 
     [Fact]
+    public async Task ListForOwnerAsync_ReturnsOnlyNodesHostingTheUsersServers()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var user = await EndpointTestSupport.SeedUserAsync(_fixture.ConnectionString, "node_owner");
+        var other = await EndpointTestSupport.SeedUserAsync(_fixture.ConnectionString, "node_other");
+        var second = await NodeWithServersAsync("Owned-2", NodeStatus.Offline, user.Guid);
+        // Two of the user's servers and one of someone else's: still one entry.
+        var first = await NodeWithServersAsync("Owned-1", NodeStatus.Online, user.Guid, user.Guid, other.Guid);
+        await NodeWithServersAsync("Foreign", NodeStatus.Online, other.Guid);
+        await NodeWithServersAsync("Unowned", NodeStatus.Online, (Guid?)null);
+        await NodeWithServersAsync("Empty", NodeStatus.Online);
+
+        var result = await _repository.ListForOwnerAsync(user.Guid);
+
+        Assert.Equal(
+            new[]
+            {
+                new NodeSummary(first, "Owned-1", NodeStatus.Online),
+                new NodeSummary(second, "Owned-2", NodeStatus.Offline)
+            },
+            result);
+    }
+
+    [Fact]
+    public async Task ListForOwnerAsync_ForAUserWithoutServers_ReturnsAnEmptyList()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var user = await EndpointTestSupport.SeedUserAsync(_fixture.ConnectionString, "node_none");
+        await NodeWithServersAsync("Unowned", NodeStatus.Online, (Guid?)null);
+
+        Assert.Empty(await _repository.ListForOwnerAsync(user.Guid));
+    }
+
+    [Fact]
     public async Task DaemonToken_IsStoredEncryptedAndReadBack()
     {
         await _fixture.CleanDatabaseAsync();
@@ -617,6 +651,23 @@ public class NodeRepositoryTests
             status: NodeStatus.Online, daemonUuid: Guid.NewGuid(), daemonToken: token, lastSeen: DateTime.UtcNow);
         Assert.True(await _repository.SavePairingAsync(paired));
         return paired;
+    }
+
+    /// <summary>Creates a node with one server for each given owner; null makes a server nobody owns.</summary>
+    private async Task<Guid> NodeWithServersAsync(string name, NodeStatus status, params Guid?[] owners)
+    {
+        var node = new Node(Guid.NewGuid(), name, "10.0.0.1", 50051, status: status);
+        await _repository.CreateAsync(node);
+
+        var servers = new ServerRepository(new TestConnectionFactory(_fixture.ConnectionString));
+        foreach (var owner in owners)
+        {
+            var server = TestDataBuilder.CreateTestServer(nodeUuid: node.Guid);
+            await servers.CreateAsync(server);
+            if (owner is { } user) await servers.AssignToUserAsync(server.Guid, user);
+        }
+
+        return node.Guid;
     }
 
     private async Task<string> RawTokenAsync(Guid id)
