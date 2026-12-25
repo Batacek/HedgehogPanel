@@ -78,11 +78,11 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAs
         builder.UseEnvironment("Development");
         builder.ConfigureTestServices(services =>
         {
-            // Tests seed security events from years ago; the hourly cleanup would delete them
-            // behind their backs. Tests of the retention run it themselves.
-            var retention = services.SingleOrDefault(s => s.ServiceType == typeof(IHostedService)
-                                                          && s.ImplementationType == typeof(AuditLogRetention));
-            if (retention != null) services.Remove(retention);
+            // Tests seed security events and sessions from long ago; the hourly cleanups would
+            // delete them behind their backs. Tests of the cleanups run them themselves.
+            foreach (var cleanup in services.Where(s => s.ServiceType == typeof(IHostedService)
+                         && (s.ImplementationType == typeof(AuditLogRetention) || s.ImplementationType == typeof(SessionCleanup))).ToList())
+                services.Remove(cleanup);
         });
         if (DisableAntiforgery)
         {
