@@ -23,6 +23,22 @@ public class AuditEventDetailsTests
     }
 
     [Fact]
+    public void WhatChangedOnANode_IsShown()
+    {
+        var details = AuditEventDetails.From(JsonSerializer.Serialize(new
+        {
+            nodeId = Guid.Empty, name = "node-1", address = "10.0.0.6", port = 50052,
+            previousAddress = "10.0.0.5", previousPort = 50051, pairingRemoved = true
+        }));
+
+        Assert.Equal("10.0.0.6", details["address"]);
+        Assert.Equal(50052L, details["port"]);
+        Assert.Equal("10.0.0.5", details["previousAddress"]);
+        Assert.Equal(50051L, details["previousPort"]);
+        Assert.Equal(true, details["pairingRemoved"]);
+    }
+
+    [Fact]
     public void KeysNotOnTheList_AreLeftOut()
     {
         var details = AuditEventDetails.From("""{"username":"bob","password":"hunter2","token":"abc","sessionCookie":"x"}""");
