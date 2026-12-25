@@ -136,6 +136,8 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 | `Security__Cors__Enabled` | `false` | Lets pages on other origins call the API. The panel's own pages do not need it |
 | `Security__Cors__AllowedOrigins__0`, `__1`, … | none | Origins allowed when CORS is enabled, for example `https://tools.example.com` |
 
+The panel's responses, error pages included, tell the browser to run only the panel's own scripts and styles, to keep other sites from framing or embedding the panel, and to switch off features it does not use, such as the camera and location (`Content-Security-Policy`, `Permissions-Policy` and related headers). A reverse proxy does not need to add any of them.
+
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
 Every request checks the session against its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Each ended session is recorded in the audit log as `Session.Revoked`, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
