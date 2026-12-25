@@ -71,8 +71,7 @@ public class LocalIdEndpointsTests : IClassFixture<HedgehogWebApplicationFactory
 
         var response = await client.GetAsync("/api/local-ids/resolve?q=1");
 
-        Assert.True(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.Unauthorized,
-            $"Expected redirect or 401 but got {(int)response.StatusCode}.");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
