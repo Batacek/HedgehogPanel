@@ -22,8 +22,7 @@ public static class PanelSettingsEndpoints
     public static IEndpointRouteBuilder MapPanelSettingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/admin/settings")
-            .RequireAuthorization(policy => policy.RequireRole("Admin"))
-            .DisableCookieRedirect();
+            .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         group.MapGet("/audit", (IPanelSettings settings) => Results.Ok(AuditView(settings)));
 
