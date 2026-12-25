@@ -212,43 +212,84 @@ public class NodeRepository : INodeRepository
         return result;
     }
 
-    public async Task<bool> UpdateAsync(Node node)
+    public async Task<NodeUpdate?> UpdateAsync(Node node)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
         
         // Check whether another node already has this name; the node being updated keeps its own.
-        const string checkSql = @"SELECT EXISTS(SELECT 1 FROM nodes WHERE name = @name AND uuid <> @id)";
+        // Its address is read only to find out how the database writes the new one, see below.
+        const string checkSql = @"SELECT EXISTS(SELECT 1 FROM nodes WHERE name = @name AND uuid <> @id), (SELECT ip_address FROM nodes WHERE uuid = @id)";
         await using var checkCmd = new NpgsqlCommand(checkSql, npgsqlConn);
         checkCmd.Parameters.AddWithValue("@name", node.Name);
         checkCmd.Parameters.AddWithValue("@id", node.Guid);
-        var existsObj = await DbExceptionGuard.ExecuteAsync(() => checkCmd.ExecuteScalarAsync());
-        if (existsObj != null && (bool)existsObj)
+        string? storedAddress;
+        await using (var check = await DbExceptionGuard.ExecuteAsync(() => checkCmd.ExecuteReaderAsync()))
         {
-            throw new DuplicateEntityException("Node", "name", node.Name);
+            await check.ReadAsync();
+            if (check.GetBoolean(0))
+            {
+                throw new DuplicateEntityException("Node", "name", node.Name);
+            }
+
+            storedAddress = check.IsDBNull(1) ? null : check.GetString(1);
         }
-        
+
         // Only the operator-editable columns. Pairing and daemon state belong to
         // SavePairingAsync and SaveDaemonStateAsync; writing them here could put a stale
         // token back over a pairing that completed after the node was read.
-        const string sql = "UPDATE nodes SET name = @name, ip_address = @ip, port = @port, description = @desc WHERE uuid = @id";
+        //
+        // The exception is a node that moves while no pinned key protects its token: the pairing
+        // goes, so the token is not sent to whoever answers at the new address. The row is locked
+        // and judged by what it holds at that moment, all in one statement, so neither a pairing
+        // nor a pin stored meanwhile can slip through. @sameAddress is another way of writing the
+        // new address (another case, a longer form of IPv6); a row holding it does not move.
+        const string sql = """
+            WITH before AS (
+                SELECT uuid, ip_address, port, daemon_token IS NOT NULL AS paired,
+                       (port <> @port OR ip_address NOT IN (@ip, @sameAddress))
+                       AND NOT (@keysChecked AND daemon_key_pin IS NOT NULL) AS unpair
+                FROM nodes
+                WHERE uuid = @id
+                FOR UPDATE
+            )
+            UPDATE nodes n
+            SET name = @name, ip_address = @ip, port = @port, description = @desc,
+                status = CASE WHEN b.unpair THEN 'Unpaired' ELSE n.status END,
+                daemon_token = CASE WHEN b.unpair THEN NULL ELSE n.daemon_token END,
+                daemon_uuid = CASE WHEN b.unpair THEN NULL ELSE n.daemon_uuid END,
+                daemon_version = CASE WHEN b.unpair THEN NULL ELSE n.daemon_version END,
+                protocol_version = CASE WHEN b.unpair THEN NULL ELSE n.protocol_version END,
+                daemon_key_pin = CASE WHEN b.unpair THEN NULL ELSE n.daemon_key_pin END,
+                last_error = CASE WHEN b.unpair THEN NULL ELSE n.last_error END,
+                last_seen = CASE WHEN b.unpair THEN NULL ELSE n.last_seen END
+            FROM before b
+            WHERE n.uuid = b.uuid
+            RETURNING b.ip_address, b.port, b.unpair AND b.paired
+            """;
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@name", node.Name);
         cmd.Parameters.AddWithValue("@ip", node.IpAddress);
+        cmd.Parameters.AddWithValue("@sameAddress",
+            storedAddress != null && NodeInputPolicy.IsSameAddress(storedAddress, node.IpAddress) ? storedAddress : node.IpAddress);
         cmd.Parameters.AddWithValue("@port", node.Port);
         cmd.Parameters.AddWithValue("@desc", (object?)node.Description ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@keysChecked", _config.Daemon.ChecksDaemonKeys);
         cmd.Parameters.AddWithValue("@id", node.Guid);
 
-        var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
-
-        if (result && _config.Cache.Enabled)
+        NodeUpdate? result = null;
+        await using (var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync()))
         {
-            // Dropped rather than replaced: the node passed in may carry older daemon
-            // state than the row, which this method does not write.
-            _store.Remove<Node>(node.Guid);
-            InvalidateListCache();
+            if (await reader.ReadAsync())
+            {
+                result = new NodeUpdate(reader.GetString(0), reader.GetInt32(1), reader.GetBoolean(2));
+            }
         }
-        
+
+        // Dropped rather than replaced: the node passed in may carry older daemon
+        // state than the row, which this method does not write.
+        if (result != null) DropFromCache(node.Guid);
+
         return result;
     }
 
@@ -257,7 +298,9 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen, daemon_key_pin = @keyPin WHERE uuid = @id";
+        // Only while the node is still where the daemon was paired: its token must not end up on a
+        // node that points somewhere else by now.
+        const string sql = "UPDATE nodes SET status = @status, daemon_uuid = @daemonUuid, daemon_version = @daemonVersion, protocol_version = @protocolVersion, daemon_token = @token, last_error = @lastError, last_seen = @lastSeen, daemon_key_pin = @keyPin WHERE uuid = @id AND ip_address = @ip AND port = @port";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@status", node.Status.ToString());
         cmd.Parameters.AddWithValue("@daemonUuid", (object?)node.DaemonUuid ?? DBNull.Value);
@@ -268,16 +311,15 @@ public class NodeRepository : INodeRepository
         cmd.Parameters.AddWithValue("@lastSeen", NpgsqlDbType.Timestamp, ToTimestamp(node.LastSeen));
         cmd.Parameters.AddWithValue("@keyPin", (object?)node.DaemonKeyPin ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@id", node.Guid);
+        cmd.Parameters.AddWithValue("@ip", node.IpAddress);
+        cmd.Parameters.AddWithValue("@port", node.Port);
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
 
-        if (result && _config.Cache.Enabled)
-        {
-            // Dropped rather than replaced: the node passed in may be older than the stored
-            // name or address, which this method does not write.
-            _store.Remove<Node>(node.Guid);
-            InvalidateListCache();
-        }
+        // Dropped rather than replaced: the node passed in may be older than the stored
+        // name, which this method does not write. Also when nothing was stored: the node
+        // passed in may come from a cached copy that is out of date.
+        DropFromCache(node.Guid);
 
         return result;
     }
@@ -289,17 +331,22 @@ public class NodeRepository : INodeRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        // The state is written only while the node still has the token it was checked with, so a
-        // pairing that completed meanwhile is not overwritten. Encrypted tokens differ on every
+        // The state is written only while the node still has the token, address and port it was
+        // checked with, so a pairing that completed meanwhile is not overwritten and what was found
+        // at an old address is not said about the new one. Encrypted tokens differ on every
         // write, so they are compared after decrypting, with the row locked until the update.
         await using var transaction = await npgsqlConn.BeginTransactionAsync();
 
-        await using (var lockCmd = new NpgsqlCommand("SELECT daemon_token FROM nodes WHERE uuid = @id FOR UPDATE", npgsqlConn, transaction))
+        await using (var lockCmd = new NpgsqlCommand("SELECT daemon_token FROM nodes WHERE uuid = @id AND ip_address = @ip AND port = @port FOR UPDATE", npgsqlConn, transaction))
         {
             lockCmd.Parameters.AddWithValue("@id", node.Guid);
+            lockCmd.Parameters.AddWithValue("@ip", node.IpAddress);
+            lockCmd.Parameters.AddWithValue("@port", node.Port);
             var stored = await DbExceptionGuard.ExecuteAsync(() => lockCmd.ExecuteScalarAsync()) as string;
             if (stored == null || _secrets.Unprotect(stored, TokenContext(node.Guid)) != node.DaemonToken)
             {
+                // The node passed in may come from a cached copy that is out of date.
+                DropFromCache(node.Guid);
                 return false;
             }
         }
@@ -315,34 +362,29 @@ public class NodeRepository : INodeRepository
 
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
         await transaction.CommitAsync();
-
-        if (result && _config.Cache.Enabled)
-        {
-            _store.Remove<Node>(node.Guid);
-            InvalidateListCache();
-        }
+        DropFromCache(node.Guid);
 
         return result;
     }
 
-    public async Task<bool> SaveKeyPinAsync(Guid nodeId, string keyPin, string? replacing)
+    public async Task<bool> SaveKeyPinAsync(Node node, string keyPin)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        // Only over the pin the caller saw, so two changes at once cannot silently overwrite each other.
-        const string sql = "UPDATE nodes SET daemon_key_pin = @pin WHERE uuid = @id AND daemon_key_pin IS NOT DISTINCT FROM @old";
+        // Only over the pin the caller saw, so two changes at once cannot silently overwrite each
+        // other, and only at the address where the key was seen: another daemon has another key.
+        const string sql = "UPDATE nodes SET daemon_key_pin = @pin WHERE uuid = @id AND daemon_key_pin IS NOT DISTINCT FROM @old AND ip_address = @ip AND port = @port";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@pin", keyPin);
-        cmd.Parameters.AddWithValue("@id", nodeId);
-        cmd.Parameters.Add(new NpgsqlParameter("@old", NpgsqlDbType.Varchar) { Value = (object?)replacing ?? DBNull.Value });
+        cmd.Parameters.AddWithValue("@id", node.Guid);
+        cmd.Parameters.Add(new NpgsqlParameter("@old", NpgsqlDbType.Varchar) { Value = (object?)node.DaemonKeyPin ?? DBNull.Value });
+        cmd.Parameters.AddWithValue("@ip", node.IpAddress);
+        cmd.Parameters.AddWithValue("@port", node.Port);
         var result = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
 
-        if (result && _config.Cache.Enabled)
-        {
-            _store.Remove<Node>(nodeId);
-            InvalidateListCache();
-        }
+        // Also when nothing was stored: the node passed in may come from a cached copy that is out of date.
+        DropFromCache(node.Guid);
 
         return result;
     }
@@ -441,6 +483,15 @@ public class NodeRepository : INodeRepository
     /// </summary>
     private static object ToTimestamp(DateTime? value) =>
         value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Unspecified) : DBNull.Value;
+
+    /// <summary>Makes the next read of the node, alone or in a list, come from the database.</summary>
+    private void DropFromCache(Guid id)
+    {
+        if (!_config.Cache.Enabled) return;
+
+        _store.Remove<Node>(id);
+        InvalidateListCache();
+    }
 
     private void InvalidateListCache()
     {
