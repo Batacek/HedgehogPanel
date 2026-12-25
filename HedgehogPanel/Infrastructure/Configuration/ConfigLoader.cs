@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 
 namespace HedgehogPanel.Infrastructure.Configuration;
@@ -19,6 +20,17 @@ public static class ConfigLoader
 
         var config = new HedgehogConfig();
         configuration.Bind(config);
+
+        // Written as a JSON array or as Daemon__AllowedNetworks__0, these would bind to nothing and
+        // the panel would run without the restriction somebody meant to set.
+        foreach (var name in new[] { nameof(DaemonConfig.AllowedNetworks), nameof(DaemonConfig.DeniedNetworks) })
+        {
+            if (configuration.GetSection($"{nameof(HedgehogConfig.Daemon)}:{name}").GetChildren().Any())
+            {
+                throw new InvalidOperationException(
+                    $"Daemon.{name} is a list. Write it as one text with semicolons between the entries, such as 10.0.0.0/8;192.168.0.0/16.");
+            }
+        }
 
         var dbHost = Environment.GetEnvironmentVariable("DB_HOST");
         if (!string.IsNullOrEmpty(dbHost)) config.Database.Host = dbHost;
