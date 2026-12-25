@@ -99,6 +99,23 @@ public class DaemonConfig
     /// <summary>Accept any daemon key without checking it. For development only; logged as a warning.</summary>
     public bool AllowInsecureConnections { get; set; } = false;
 
+    /// <summary>Whether a daemon has to present the key pinned for its node before the panel sends it anything.</summary>
+    public bool ChecksDaemonKeys => UseTls && !AllowInsecureConnections;
+
+    /// <summary>
+    /// The only addresses the panel connects to for daemons, as addresses or CIDR networks
+    /// separated by semicolons, such as <c>10.0.0.0/8;100.64.0.0/10</c>. Empty: every address
+    /// except the ones that are always refused (see
+    /// <see cref="HedgehogPanel.Application.Services.DaemonAddressPolicy"/>).
+    /// </summary>
+    public string AllowedNetworks { get; set; } = "";
+
+    /// <summary>
+    /// Addresses the panel never connects to for daemons, written like <see cref="AllowedNetworks"/>
+    /// and taking precedence over it.
+    /// </summary>
+    public string DeniedNetworks { get; set; } = "";
+
     /// <summary>Whether the panel checks on its paired daemons in the background.</summary>
     public bool PollingEnabled { get; set; } = true;
 
