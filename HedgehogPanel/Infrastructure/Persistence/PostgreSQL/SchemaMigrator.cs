@@ -110,6 +110,22 @@ public sealed class SchemaMigrator
         new(5, "Sessions: users and groups that may not stay signed in", """
             ALTER TABLE users ADD COLUMN IF NOT EXISTS stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false;
             ALTER TABLE groups ADD COLUMN IF NOT EXISTS stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false;
+            """),
+
+        new(6, "Sessions: one row per sign-in, so that signing out ends the session itself", """
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                uuid UUID PRIMARY KEY,
+                user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                started_at TIMESTAMPTZ NOT NULL,
+                last_seen_at TIMESTAMPTZ NOT NULL,
+                persistent BOOLEAN NOT NULL,
+                ip_address VARCHAR(45) NOT NULL,
+                user_agent TEXT NULL,
+                revoked_at TIMESTAMPTZ NULL,
+                revoked_reason VARCHAR(100) NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_uuid);
+            CREATE INDEX IF NOT EXISTS idx_user_sessions_started ON user_sessions(started_at);
             """)
     ];
 
