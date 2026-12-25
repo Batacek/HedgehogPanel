@@ -43,6 +43,8 @@ public class FirstRunSetupEndpointTests : IClassFixture<ProductionModeWebApplica
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("<script nonce=\"", await response.Content.ReadAsStringAsync());
+        // Like the sign-in page, it is open to anyone but nothing for a search engine.
+        Assert.Equal("noindex, nofollow", Assert.Single(response.Headers.GetValues("X-Robots-Tag")));
     }
 
     [Fact]

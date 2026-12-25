@@ -320,28 +320,7 @@ public static class HedgehogStartupExtensions
         logger.Information("HedgehogLogger initialized with DatabaseLoggerService.");
 
         // Content Security Policy (CSP) and other security headers
-        app.Use(async (context, next) =>
-        {
-            // Generate a unique nonce for this request
-            var nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-            context.Items["csp-nonce"] = nonce;
-            
-            context.Response.Headers.Append("Content-Security-Policy", 
-                "default-src 'self'; " +
-                $"script-src 'self' 'nonce-{nonce}'; " +
-                // No inline styles or data: images: every stylesheet and image is a file of the panel's
-                // own. Styles that scripts set through the DOM (such as React's style props) still work.
-                "style-src 'self'; " +
-                "img-src 'self'; " +
-                "font-src 'self'; " +
-                "connect-src 'self'; " +
-                "frame-ancestors 'none'; " +
-                "form-action 'self';");
-            context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
-            context.Response.Headers.Append("X-Frame-Options", "DENY");
-            context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
-            await next();
-        });
+        app.UseSecurityHeaders();
 
         // Archived old frontend lives under wwwroot/old but must never be served
         app.Use(async (context, next) =>
@@ -573,14 +552,16 @@ public static class HedgehogStartupExtensions
     }
 
     /// <summary>
-    /// Serves a standalone page from wwwroot with this request's CSP nonce on its inline script,
+    /// Serves the sign-in or the setup page from wwwroot with this request's CSP nonce on its inline script,
     /// which the Content-Security-Policy would block otherwise.
     /// </summary>
     private static async Task<IResult> PageWithNonceAsync(HttpContext ctx, IWebHostEnvironment env, string fileName)
     {
         var html = await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "Web", "wwwroot", fileName));
-        var nonce = ctx.Items["csp-nonce"]?.ToString() ?? "";
+        var nonce = ctx.Items[SecurityHeaders.NonceItem]?.ToString() ?? "";
         html = html.Replace("<script>", $"<script nonce=\"{nonce}\">");
+        // Anyone can open the sign-in and setup pages, but search engines have no reason to list them.
+        ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         return Results.Content(html, "text/html; charset=utf-8");
     }
 
