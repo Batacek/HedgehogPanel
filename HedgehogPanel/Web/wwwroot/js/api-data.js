@@ -157,6 +157,11 @@ window.__hh_api = (url, opts = {}) => {
   return fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
 };
 
+/* The API answers 401 once the session is over; only signing in again helps then. */
+window.__hh_to_login = () => {
+  window.location.href = "/html/login.html";
+};
+
 /* Load groups (admin only) together with their members from the backend. */
 window.__hh_loadGroups = async () => {
   const res = await window.__hh_api("/api/admin/groups").catch(() => null);
@@ -194,16 +199,22 @@ window.__hh_load_data = async () => {
     credentials: "same-origin",
     headers: hdrs
   });
-  const [meR, srvR, nodeR, usrR] = await Promise.allSettled([get("/api/me"), get("/api/servers"), get("/api/nodes"), get("/api/admin/users")]);
+  const [meR, srvR, nodeR] = await Promise.allSettled([get("/api/me"), get("/api/servers"), get("/api/nodes")]);
 
   /* /api/me — current user identity */
+  if (meR.status === "fulfilled" && meR.value.status === 401) {
+    window.__hh_to_login();
+    /* Never settles: the page is about to go, so nothing should be drawn without a user. */
+    return new Promise(() => {});
+  }
   if (meR.status === "fulfilled" && meR.value.ok) {
     CURRENT_USER = await meR.value.json();
   }
 
-  /* /api/admin/users (admin only) */
-  if (usrR.status === "fulfilled" && usrR.value.ok) {
-    const raw = await usrR.value.json();
+  /* /api/admin/users (admin only; the API refuses anyone else) */
+  const usrR = CURRENT_USER && CURRENT_USER.isAdmin ? await get("/api/admin/users").catch(() => null) : null;
+  if (usrR && usrR.ok) {
+    const raw = await usrR.json();
     USERS = raw.map(u => ({
       uuid: u.guid,
       username: u.username,
