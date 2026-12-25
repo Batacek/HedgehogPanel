@@ -160,7 +160,7 @@ The keys that protect the session cookie and the antiforgery tokens are kept in 
 
 ### Request limits
 
-Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in and the first-run setup have stricter limits of their own.
+Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in and the first-run setup have stricter limits of their own. So do changing nodes and calls that make the panel contact a daemon (pairing, *Ping*, trusting a key and reading the load): 120 in five minutes together, enough to ping every node the page can list once.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -227,12 +227,32 @@ Paired nodes are also checked in the background, every 30 seconds by default, so
 | --- | --- |
 | Unpaired | The node has no daemon token yet. |
 | Online | The daemon answered the last check and its protocol works with this panel. |
-| Offline | The daemon could not be reached, did not answer in time, or the node's address is unusable. The error is shown. |
+| Offline | The daemon could not be reached, did not answer in time, or the node's address is unusable or [not allowed](#which-addresses-the-panel-connects-to). The error is shown. |
 | Incompatible | The daemon answered, but its protocol version cannot work with this panel. Pairing and reading the load are blocked until the daemon is updated. |
 | Key changed | The daemon presented a different TLS key from the one pinned for the node. The panel sends it nothing until you trust the new key. |
 | Unknown | The daemon failed in some other way, for example it rejected the panel's token. The error is shown. |
 
 A daemon on a different minor protocol version works with limited features, and one on a pre-release protocol gets a warning. Both are marked on the node.
+
+### Which addresses the panel connects to
+
+Daemons run on private networks, in a VPN such as Tailscale or on the panel's own machine, so the panel connects to all of those. It never connects to addresses that no daemon can have, whatever the settings say:
+
+- link-local addresses (`169.254.0.0/16`, `fe80::/10`), which include the metadata services of cloud providers, and `fd00:ec2::254`;
+- unspecified (`0.0.0.0/8`, `::`), multicast, broadcast and reserved addresses (`224.0.0.0/4`, `240.0.0.0/4`, `ff00::/8`).
+
+`Daemon__AllowedNetworks` and `Daemon__DeniedNetworks` narrow it further. Both take addresses and CIDR networks separated by semicolons, for example `10.0.0.0/8;100.64.0.0/10`. When the first is set, the panel connects only to what is on it; the second wins over the first. An entry that cannot be read stops the panel at startup. An IPv6 address that leads to an IPv4 address (mapped, IPv4-compatible, NAT64 `64:ff9b::/96` or 6to4) is refused when that IPv4 address is. A NAT64 or 6to4 address has to be on the allow list itself; the IPv4 network behind it is not enough.
+
+An IP address is checked when the node is added or changed. A host name is looked up and checked on every connection, and the panel connects only to the addresses it has just checked. It connects directly, never through a proxy from `HTTP_PROXY` or `HTTPS_PROXY`. A node that already has an address that is not allowed stays, goes *Offline* and shows the reason.
+
+Before a node is paired, the panel connects to its address only while someone pairs it, and sends no more than the TLS handshake until the daemon's key has matched the third part of the code; then come a health check without credentials and the first two parts of the code with the panel's UUID and name. With `UseTls` off or `AllowInsecureConnections` on no key is checked, so the health check and the code go to whoever answers.
+
+### Changing a node's address
+
+`PUT /api/nodes/{id}` changes a node's name, address, port and description. What another address or port means for the pairing depends on whether the daemon's key protects the token:
+
+- **With TLS and a pinned key** the node stays paired. The daemon at the new address has to present that key, or a certificate that one of your own certificate authorities issued for the new address. Any other gets nothing, and the node gets the status *Key changed*.
+- **Otherwise** (`UseTls` off, `AllowInsecureConnections` on, or no key pinned yet) the panel forgets the token and everything else it knew about the daemon, because the token would go to whoever answers at the new address. The answer says `"pairingRemoved": true`, and the node has to be paired again.
 
 ### TLS and the daemon's key
 
@@ -256,6 +276,8 @@ The `Daemon` section of `appsettings.json`, or environment variables written as 
 | `RetryDelayMilliseconds` | `200` | Wait before the first retry; each further retry waits longer |
 | `UseTls` | `true` | TLS to daemons. Switch it off only for development, against a daemon with `tls_mode = "disabled"`; pairing codes then have two parts |
 | `AllowInsecureConnections` | `false` | Accept any daemon key. For development only: it removes the protection TLS gives |
+| `AllowedNetworks` | empty | The only addresses and CIDR networks daemons may be at, separated by semicolons. Empty allows all except those that are [always refused](#which-addresses-the-panel-connects-to) |
+| `DeniedNetworks` | empty | Addresses and CIDR networks the panel does not connect to, separated by semicolons. Wins over `AllowedNetworks` |
 | `PollingEnabled` | `true` | Switches the background checks off |
 | `PollIntervalSeconds` | `30` | Pause between rounds of checks |
 | `PollMaxParallelism` | `8` | How many daemons are checked at once |
