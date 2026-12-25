@@ -282,7 +282,8 @@ public static class HedgehogStartupExtensions
             .AddCookie(options =>
             {
                 options.LoginPath = "/html/login.html";
-                options.Cookie.Name = "HedgehogAuth";
+                options.Cookie.Name = CookieName(builder.Environment, "HedgehogAuth");
+                options.Cookie.Path = "/";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
@@ -303,6 +304,11 @@ public static class HedgehogStartupExtensions
         builder.Services.AddAntiforgery(options =>
         {
             options.HeaderName = "X-CSRF-Token";
+            options.Cookie.Name = CookieName(builder.Environment, "HedgehogCsrf");
+            options.Cookie.Path = "/";
+            // Secure is added by the cookie policy in UseHedgehogMiddleware. With SecurePolicy.Always
+            // here, the service would throw on every request that does not look like HTTPS to the panel,
+            // such as those through a proxy it does not trust.
         });
 
         return builder;
@@ -315,6 +321,13 @@ public static class HedgehogStartupExtensions
 
         // First of all, so every middleware below sees the client instead of a reverse proxy.
         app.UseReverseProxySupport(config, app.Environment.IsDevelopment());
+
+        // Before anything that sets or deletes a cookie. Outside Development browsers get every one as
+        // Secure, whether or not the panel can tell that they came over HTTPS: a proxy may not say.
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseCookiePolicy(new CookiePolicyOptions { Secure = CookieSecurePolicy.Always });
+        }
 
         // Initialize static logger with database logger
         var dbLogger = app.Services.GetRequiredService<DatabaseLoggerService>();
@@ -490,8 +503,10 @@ public static class HedgehogStartupExtensions
         {
             var antiforgery = context.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>();
             var tokens = antiforgery.GetAndStoreTokens(context);
+            // Scripts may read this one on purpose: the pages find it by this name and send it back in
+            // the X-CSRF-Token header. It is worth nothing without the HttpOnly cookie it belongs to.
             context.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken!, 
-                new CookieOptions { HttpOnly = false, SameSite = SameSiteMode.Lax, Secure = !app.Environment.IsDevelopment() });
+                new CookieOptions { HttpOnly = false, SameSite = SameSiteMode.Strict, Secure = !app.Environment.IsDevelopment() });
             await next();
         });
 
@@ -552,6 +567,14 @@ public static class HedgehogStartupExtensions
 
         return app;
     }
+
+    /// <summary>
+    /// The name a cookie goes by. Outside Development it starts with <c>__Host-</c>, which makes browsers
+    /// take it only as Secure, for all paths and for this host alone, so no other host of the same
+    /// domain can set one in its place.
+    /// </summary>
+    private static string CookieName(IHostEnvironment environment, string name) =>
+        environment.IsDevelopment() ? name : "__Host-" + name;
 
     /// <summary>
     /// Serves the sign-in or the setup page from wwwroot with this request's CSP nonce on its inline script,
