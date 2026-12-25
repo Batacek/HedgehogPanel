@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
@@ -32,7 +33,7 @@ public class NodeDaemonServiceTests
             .Returns(_client.Object);
     }
 
-    private NodeDaemonService Service(int retryCount = RetryCount)
+    private NodeDaemonService Service(int retryCount = RetryCount, bool useTls = false)
     {
         var identity = new Mock<IPanelIdentityProvider>();
         identity.Setup(i => i.PanelUuid).Returns(_panelUuid);
@@ -40,7 +41,7 @@ public class NodeDaemonServiceTests
         {
             Daemon = new DaemonConfig
             {
-                UseTls = false,
+                UseTls = useTls,
                 RequestTimeoutSeconds = TimeoutSeconds,
                 RetryCount = retryCount,
                 RetryDelayMilliseconds = 0
@@ -177,6 +178,31 @@ public class NodeDaemonServiceTests
     }
 
     [Fact]
+    public async Task WhatTheDaemonSaysAboutAFailure_IsCleanedAndCut()
+    {
+        _client.Setup(c => c.PublicHealthCheckAsync(It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RpcException(new Grpc.Core.Status(StatusCode.Internal, "first\r\nsecond" + new string('x', 100_000))));
+
+        var ex = await Assert.ThrowsAsync<DaemonException>(() => Service(retryCount: 0).ProbeAsync(UnpairedNode()));
+
+        Assert.StartsWith("Daemon at http://10.0.0.1:50051 failed with status Internal: firstsecondxxx", ex.Message);
+        Assert.InRange(ex.Message.Length, DaemonText.MaxDetailLength, DaemonText.MaxDetailLength + 100);
+    }
+
+    [Fact]
+    public async Task WhatTheDaemonSaysAboutATlsFailure_IsCleanedAndCut()
+    {
+        _client.Setup(c => c.PublicHealthCheckAsync(It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RpcException(new Grpc.Core.Status(StatusCode.Internal, "first\r\nsecond" + new string('x', 100_000),
+                new AuthenticationException("no TLS"))));
+
+        var ex = await Assert.ThrowsAsync<DaemonException>(() => Service(retryCount: 0, useTls: true).ProbeAsync(UnpairedNode()));
+
+        Assert.Contains("TLS 1.3 connection with the daemon at https://10.0.0.1:50051: firstsecondxxx", ex.Message);
+        Assert.InRange(ex.Message.Length, DaemonText.MaxDetailLength, DaemonText.MaxDetailLength + 300);
+    }
+
+    [Fact]
     public async Task Cancellation_SurfacesAsCancellationRatherThanAFailure()
     {
         using var cts = new CancellationTokenSource();
@@ -198,6 +224,17 @@ public class NodeDaemonServiceTests
         Assert.Equal("2.1.0", probe.ProtocolVersion);
         Assert.Equal(ProtocolCompatibility.Limited, probe.Compatibility);
         Assert.Equal(TimeSpan.FromSeconds(90), probe.Uptime);
+    }
+
+    [Fact]
+    public async Task Probe_CleansAndCutsTheVersion()
+    {
+        ProbeReturns("9\r\n" + new string('9', 100_000));
+
+        var probe = await Service().ProbeAsync(UnpairedNode());
+
+        Assert.Equal(new string('9', DaemonText.MaxVersionLength), probe.ProtocolVersion);
+        Assert.Equal(ProtocolCompatibility.Incompatible, probe.Compatibility);
     }
 
     // ---------- register ----------
@@ -275,6 +312,25 @@ public class NodeDaemonServiceTests
         var handshake = await Service().HandshakeAsync(PairedNode(daemonUuid));
 
         Assert.Equal(new DaemonHandshake(daemonUuid, "0.1.0", "2.0.0", ProtocolCompatibility.Full), handshake);
+    }
+
+    [Fact]
+    public async Task Handshake_CleansAndCutsTheVersions()
+    {
+        var daemonUuid = Guid.NewGuid();
+        _client.Setup(c => c.HandshakeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HandshakeResponse
+            {
+                DaemonUuid = daemonUuid.ToString(),
+                DaemonVersion = "0.1.0\0" + new string('d', 100_000),
+                ProtocolVersion = "2.0.0\0" + new string('p', 100_000)
+            });
+
+        var handshake = await Service().HandshakeAsync(PairedNode(daemonUuid));
+
+        Assert.Equal("0.1.0" + new string('d', DaemonText.MaxVersionLength - 5), handshake.DaemonVersion);
+        Assert.Equal("2.0.0" + new string('p', DaemonText.MaxVersionLength - 5), handshake.ProtocolVersion);
+        Assert.Equal(ProtocolCompatibility.Incompatible, handshake.Compatibility);
     }
 
     [Fact]

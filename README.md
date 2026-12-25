@@ -204,7 +204,7 @@ Each event shows its type, time, outcome, the user and the administrator involve
 ---
 ## Connecting a daemon to the panel
 
-A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can change.
+A node is the panel's record of one machine running a daemon. Adding a node and pairing it takes four steps, all on the **Nodes** page, which only admins can open. Other users are told just the name and status of the nodes their own servers run on; `GET /api/nodes` answers them with nothing else.
 
 1. **Start the daemon.** A daemon that has no panel paired yet prints a one-time code at startup (`Pairing code: K7QM-3XRA-5FQ2`) and writes it to `./data/pairing-code`. To get a new code, run `hedgehog-daemon pair` in the daemon's directory; any earlier code stops working. A code is valid for 15 minutes and can be used once.
 2. **Add the node.** Choose *Add node* and enter a name, the address of the machine and the daemon's port (50051 by default).

@@ -57,9 +57,10 @@ public class NodeDaemonService : INodeDaemonService
         return await CallAsync(node, tls, retry: true, cancellationToken, async (client, deadline, ct) =>
         {
             var response = await client.PublicHealthCheckAsync(deadline, ct);
+            var protocolVersion = DaemonText.Version(response.ProtocolVersion);
             return new DaemonProbe(
-                response.ProtocolVersion,
-                DaemonProtocol.Evaluate(response.ProtocolVersion),
+                protocolVersion,
+                DaemonProtocol.Evaluate(protocolVersion),
                 TimeSpan.FromSeconds(response.Uptime));
         });
     }
@@ -115,11 +116,12 @@ public class NodeDaemonService : INodeDaemonService
 
         EnsureSameDaemon(node, daemonUuid);
 
+        var protocolVersion = DaemonText.Version(response.ProtocolVersion);
         return new DaemonHandshake(
             daemonUuid,
-            response.DaemonVersion,
-            response.ProtocolVersion,
-            DaemonProtocol.Evaluate(response.ProtocolVersion),
+            DaemonText.Version(response.DaemonVersion),
+            protocolVersion,
+            DaemonProtocol.Evaluate(protocolVersion),
             tls?.SeenKey,
             tls?.Trust);
     }
@@ -189,7 +191,7 @@ public class NodeDaemonService : INodeDaemonService
             if (tls != null && IsTlsFailure(failure))
             {
                 throw new DaemonException(DaemonFailure.Unreachable,
-                    $"Could not set up a TLS 1.3 connection with the daemon at {address}: {failure.Status.Detail} The daemon may " +
+                    $"Could not set up a TLS 1.3 connection with the daemon at {address}: {DaemonText.Detail(failure.Status.Detail)} The daemon may " +
                     "have TLS switched off, be a version without TLS, or not be a Hedgehog daemon at all.", failure);
             }
 
@@ -283,7 +285,7 @@ public class NodeDaemonService : INodeDaemonService
             _ => (DaemonFailure.Unexpected, $"failed with status {ex.StatusCode}")
         };
 
-        return new DaemonException(failure, $"Daemon at {address} {what}: {ex.Status.Detail}", ex);
+        return new DaemonException(failure, $"Daemon at {address} {what}: {DaemonText.Detail(ex.Status.Detail)}", ex);
     }
 
     private static string RequireToken(Node node)

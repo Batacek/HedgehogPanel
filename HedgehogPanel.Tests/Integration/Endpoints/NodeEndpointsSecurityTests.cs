@@ -45,11 +45,10 @@ public class NodeEndpointsSecurityTests : IClassFixture<HedgehogWebApplicationFa
     {
         await _db.CleanDatabaseAsync();
         await SeedPairedNodeAsync("Node-Secret", "10.0.0.17");
-        var admin = await AdminClientAsync("node_secret_admin");
+        var admin = await AdminClientAsync("node_secret");
         await ClearCachedNodeListAsync(admin);
-        var client = await UserClientAsync("node_secret_plain");
 
-        var response = await client.GetAsync("/api/nodes");
+        var response = await admin.GetAsync("/api/nodes");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var raw = await response.Content.ReadAsStringAsync();

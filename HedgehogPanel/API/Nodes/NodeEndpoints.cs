@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
@@ -20,11 +22,14 @@ public static class NodeEndpoints
     {
         Logger.Information("Mapping Node endpoints...");
 
-        // GET /api/nodes - List all nodes
+        // GET /api/nodes - List all nodes for an administrator; anyone else gets a summary of
+        // the nodes their own servers run on
         endpoints.MapGet("/api/nodes", async (HttpContext ctx, INodeRepository nodeRepository) =>
         {
             try
             {
+                if (!ctx.User.IsInRole("Admin")) return await ListForOwnerAsync(ctx, nodeRepository);
+
                 Logger.Debug("Fetching all nodes...");
                 var nodes = await nodeRepository.ListAsync(100, 0);
 
@@ -178,6 +183,28 @@ public static class NodeEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         return endpoints;
+    }
+
+    /// <summary>
+    /// The nodes that host the caller's own servers, by name and status only. Built apart from
+    /// the administrators' list, so a field added there does not show up here.
+    /// </summary>
+    private static async Task<IResult> ListForOwnerAsync(HttpContext ctx, INodeRepository nodeRepository)
+    {
+        if (!Guid.TryParse(ctx.User.FindFirst("guid")?.Value, out var userGuid))
+        {
+            Logger.Warning("/api/nodes requested without valid user guid. Returning 401 Unauthorized.");
+            return Results.Unauthorized();
+        }
+
+        var nodes = await nodeRepository.ListForOwnerAsync(userGuid);
+        Logger.Information("Returning {Count} nodes for user {UserGuid}.", nodes.Count, userGuid);
+        return Results.Ok(nodes.Select(node => new
+        {
+            id = node.Guid.ToString(),
+            name = node.Name,
+            status = node.Status.ToString()
+        }));
     }
 
     /// <summary>

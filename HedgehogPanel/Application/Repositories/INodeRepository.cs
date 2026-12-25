@@ -24,6 +24,12 @@ public interface INodeRepository
     Task<IReadOnlyList<Node>> ListPairedAsync();
 
     /// <summary>
+    /// Retrieves the nodes that host a server the user owns, ordered by name, with only what
+    /// their owner may see. Always read from the database, so it follows a change of ownership.
+    /// </summary>
+    Task<IReadOnlyList<NodeSummary>> ListForOwnerAsync(Guid userGuid);
+
+    /// <summary>
     /// Creates a new node in the repository.
     /// </summary>
     Task<bool> CreateAsync(Node node);

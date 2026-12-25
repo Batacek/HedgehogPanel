@@ -1,7 +1,7 @@
 /* Generated from JSX via Babel (preset: react); this file is the source of record. */
 /* App chrome — sidebar + topbar.
    - Sidebar collapse button lives in top-right corner of the sidebar
-   - Admin section is hidden entirely for non-admin viewers
+   - Admin section is hidden entirely for non-admin viewers, and so is the Nodes page
    - Search/Bell carry "pending backend" tooltips */
 
 const NAV_WORKSPACE = [{
@@ -19,7 +19,8 @@ const NAV_WORKSPACE = [{
 }, {
   key: "nodes",
   icon: "node",
-  tKey: "nav.nodes"
+  tKey: "nav.nodes",
+  adminOnly: true
 }];
 const NAV_ADMIN = [{
   key: "admin.users",
@@ -83,7 +84,7 @@ const Sidebar = ({
     className: "sb-group"
   }, /*#__PURE__*/React.createElement("div", {
     className: "sb-heading"
-  }, t("nav.workspace")), NAV_WORKSPACE.map(item => /*#__PURE__*/React.createElement(SbItem, {
+  }, t("nav.workspace")), NAV_WORKSPACE.filter(item => isAdmin || !item.adminOnly).map(item => /*#__PURE__*/React.createElement(SbItem, {
     key: item.key,
     item: item,
     t: t,

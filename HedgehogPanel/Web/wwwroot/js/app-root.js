@@ -13,6 +13,8 @@ const PALETTE_OPTIONS = PALETTE_KEYS.map(k => PALETTE_SWATCHES[k]);
 
 /*  Hash routing */
 const VALID_PAGES = new Set(["home", "servers", "services", "nodes", "account", "admin.users", "admin.groups", "admin.perms", "admin.audit", "admin.plugins", "admin.settings"]);
+/* Pages only administrators may open; anyone else is sent home. */
+const isAdminPage = page => page.startsWith("admin.") || page === "nodes";
 const parseHash = () => {
   let raw = (window.location.hash || "").replace(/^#/, "");
   try {
@@ -102,7 +104,7 @@ const App = () => {
   /* If non-admin lands on admin route, redirect to home. Wait for data so a
      deep-linked admin isn't bounced before CURRENT_USER is known. */
   React.useEffect(() => {
-    if (dataLoaded && user && !user.isAdmin && page.startsWith("admin.")) setPage("home");
+    if (dataLoaded && user && !user.isAdmin && isAdminPage(page)) setPage("home");
   }, [dataLoaded, user.isAdmin, page]);
   const firstHashSync = React.useRef(true);
   React.useEffect(() => {
@@ -243,7 +245,7 @@ const App = () => {
     onBack: () => nav("servers")
   }), page === "services" && /*#__PURE__*/React.createElement(ServicesPage, _extends({
     onOpenServer: openServer
-  }, refreshProps)), page === "nodes" && /*#__PURE__*/React.createElement(NodesPage, refreshProps), page === "account" && /*#__PURE__*/React.createElement(AccountPage, {
+  }, refreshProps)), page === "nodes" && user.isAdmin && /*#__PURE__*/React.createElement(NodesPage, refreshProps), page === "account" && /*#__PURE__*/React.createElement(AccountPage, {
     user: user,
     onUpdateUser: p => setProfileEdits(prev => ({
       ...prev,
