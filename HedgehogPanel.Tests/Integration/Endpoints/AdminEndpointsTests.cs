@@ -31,9 +31,7 @@ public class AdminEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var response = await client.GetAsync("/api/admin/users");
 
-        Assert.True(
-            response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.Unauthorized,
-            $"Expected redirect or 401 but got {(int)response.StatusCode}.");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
@@ -46,12 +44,8 @@ public class AdminEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var response = await client.GetAsync("/api/admin/users");
 
-        // An authenticated non-admin is denied. The cookie handler surfaces an authorization
-        // failure as a redirect (to the access-denied/login path) rather than a bare 403,
-        // so accept either — the key property is that access is not granted (no 200).
-        Assert.True(
-            response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Redirect or HttpStatusCode.Found,
-            $"Expected forbidden or redirect but got {(int)response.StatusCode}.");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Null(response.Headers.Location);
     }
 
     [Fact]
