@@ -7,6 +7,7 @@ using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Persistence;
 using HedgehogPanel.Domain.Entities;
 using Npgsql;
+using NpgsqlTypes;
 using HedgehogPanel.Infrastructure.Exceptions;
 
 namespace HedgehogPanel.Infrastructure.Persistence.PostgreSQL.Repositories;
@@ -234,7 +235,7 @@ public class AccountRepository : IAccountRepository
         return Convert.ToInt32(count);
     }
 
-    public async Task<AccountSessionState?> GetSessionStateAsync(Guid id)
+    public async Task<AccountSessionState?> GetSessionStateAsync(Guid id, Guid? sessionId = null)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
@@ -247,14 +248,22 @@ public class AccountRepository : IAccountRepository
                                     u.stay_signed_in_denied
                                     OR EXISTS (SELECT 1 FROM user_groups ug
                                                JOIN groups g ON g.uuid = ug.group_uuid
-                                               WHERE ug.user_uuid = u.uuid AND g.stay_signed_in_denied)
-                             FROM users u WHERE u.uuid = @id";
+                                               WHERE ug.user_uuid = u.uuid AND g.stay_signed_in_denied),
+                                    s.last_seen_at, s.revoked_at IS NOT NULL, s.revoked_reason
+                             FROM users u
+                             LEFT JOIN user_sessions s ON s.uuid = @session AND s.user_uuid = u.uuid
+                             WHERE u.uuid = @id";
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.Add(new NpgsqlParameter("@session", NpgsqlDbType.Uuid) { Value = (object?)sessionId ?? DBNull.Value });
         await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
         if (!await reader.ReadAsync()) return null;
 
-        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3));
+        // Every session has been seen at least once, so without that there is no row.
+        var session = reader.IsDBNull(4)
+            ? null
+            : new StoredSession(reader.GetFieldValue<DateTimeOffset>(4), reader.GetBoolean(5), reader.IsDBNull(6) ? null : reader.GetString(6));
+        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), session);
     }
 
     private async Task<Group[]> LoadUserGroupsAsync(Guid userGuid, NpgsqlConnection connection)
