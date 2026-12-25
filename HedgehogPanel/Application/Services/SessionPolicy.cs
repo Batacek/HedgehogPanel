@@ -11,6 +11,9 @@ namespace HedgehogPanel.Application.Services;
 /// </summary>
 public static class SessionPolicy
 {
+    /// <summary>Which stored session the cookie belongs to.</summary>
+    public const string IdClaimType = "session_id";
+
     /// <summary>When the session was signed in, in Unix seconds.</summary>
     public const string StartedClaimType = "session_started";
 
@@ -24,6 +27,10 @@ public static class SessionPolicy
     /// <summary>When a session started at <paramref name="started"/> ends under the current lifetime.</summary>
     public static DateTimeOffset EndsAt(DateTimeOffset started, IPanelSettings settings) =>
         started.AddHours(settings.SessionLifetimeHours);
+
+    /// <summary>The other way round: sessions started at this time or before it are over at <paramref name="now"/>.</summary>
+    public static DateTimeOffset StartOfSessionsEndingAt(DateTimeOffset now, IPanelSettings settings) =>
+        now.AddHours(-settings.SessionLifetimeHours);
 
     public static string FormatStarted(DateTimeOffset started) =>
         started.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
