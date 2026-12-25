@@ -5,7 +5,7 @@ namespace HedgehogPanel.Application.Exceptions;
 /// <summary>Why a call to a daemon failed, in terms the panel can act on.</summary>
 public enum DaemonFailure
 {
-    /// <summary>The node's address cannot be turned into a daemon endpoint.</summary>
+    /// <summary>The node's address cannot be turned into a daemon endpoint, or the panel is not allowed to connect to it.</summary>
     InvalidAddress,
 
     /// <summary>The daemon could not be reached at its address.</summary>
@@ -49,6 +49,9 @@ public enum DaemonFailure
     /// code was mistyped, or someone between the panel and the daemon presented their own key.
     /// </summary>
     KeyCheckMismatch,
+
+    /// <summary>The node was given another address while it was being paired, so the pairing was not stored.</summary>
+    AddressChanged,
 
     /// <summary>Anything else: an unexpected status, or a response that makes no sense.</summary>
     Unexpected
