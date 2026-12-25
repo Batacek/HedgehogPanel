@@ -140,7 +140,11 @@ The panel's responses, error pages included, tell the browser to run only the pa
 
 Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
 
-Every request checks the session against its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Each ended session is recorded in the audit log as `Session.Revoked`, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+The panel keeps a record of every session in the database (`user_sessions`: whose it is, when it started and was last used, the address and browser it was started from). Signing out ends the session itself, not just the browser's copy of the cookie, so a copy taken before does not work any more. Other sessions of the same user go on. Signing in again in the same browser ends the session it had. If the panel cannot end the session, for example because the database is down, signing out fails with a message instead of pretending that it worked.
+
+Every request checks the session against its record and its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. A session refused for one of these reasons stays ended, even if the account is changed back later. Each ended session is recorded in the audit log as `Session.Revoked` with the reason, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+
+Updating to the version that added `user_sessions` signs everyone out once, because older cookies belong to no recorded session. After restoring a database backup, empty the table (`TRUNCATE user_sessions`): sessions signed out after the backup was made would otherwise be valid again until their lifetime ends. This signs everyone out.
 
 A session lasts at most a fixed time from sign-in, 7 days by default, whatever happens in between. On the sign-in page, people can tick **Stay signed in** to keep the session after the browser closes; otherwise it ends with the browser too. An administrator sets this under **Settings → Sign-in sessions** (`GET`/`PUT /api/admin/settings/sessions`):
 
@@ -148,7 +152,9 @@ A session lasts at most a fixed time from sign-in, 7 days by default, whatever h
 - whether anyone may stay signed in;
 - users and groups who may not, whatever the setting for everyone says (`PUT /api/admin/settings/sessions/users/{username}` or `/groups/{name}` with `{ "allowed": false }`).
 
-Changes apply to existing sessions too: a session older than a shortened lifetime ends, and so does a session that stays signed in for someone who may no longer. Each change is recorded in the audit log. Someone who asks to stay signed in but may not is signed in with a session that ends with the browser.
+Changes apply to existing sessions too: a session older than a shortened lifetime ends, and so does a session that stays signed in for someone who may no longer. Each change is recorded in the audit log. Someone who asks to stay signed in but may not is signed in with a session that ends with the browser. Records of sessions older than the lifetime are deleted every hour.
+
+Calls to `/api/` by someone who is not signed in get `401`, and calls that need more rights get `403`; neither is redirected to the sign-in page. While the database cannot be reached, reading with a session cookie gives `503` instead, because the panel cannot tell whether the session is still valid.
 
 The keys that protect the session cookie and the antiforgery tokens are kept in `Security__DataProtectionKeysPath` (`keys` next to the panel by default, readable only by the panel's account), so sessions survive a restart. Whoever has them can forge a session, so keep that directory out of backups and shared storage; deleting it signs everyone out. ASP.NET Core warns at startup that the keys are not encrypted: a key to encrypt them would have to be stored next to them, so the directory's permissions protect them instead.
 
