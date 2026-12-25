@@ -167,7 +167,8 @@ const ServerDetailPage = ({
     mono: true
   }), /*#__PURE__*/React.createElement(KV, {
     k: t("detail.node"),
-    v: `${node?.name || "—"} · ${node?.ip}:${node?.port}`,
+    /* only administrators are told the node's address */
+    v: node && window.CURRENT_USER?.isAdmin ? `${node.name} · ${node.ip}:${node.port}` : node?.name || "—",
     mono: true
   }), /*#__PURE__*/React.createElement(KV, {
     k: t("detail.created"),
