@@ -140,7 +140,7 @@ public class NodeListVisibilityTests : IClassFixture<HedgehogWebApplicationFacto
             daemonToken: $"token-{port}", lastError: $"Daemon at https://{ipAddress}:{port} could not be reached",
             lastSeen: new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
         await _nodes.CreateAsync(node);
-        await _nodes.SaveKeyPinAsync(node.Guid, KeyPin, replacing: null);
+        await _nodes.SaveKeyPinAsync(node, KeyPin);
         if (owner is { } user) await SeedServerAsync(node.Guid, user);
         return node;
     }
