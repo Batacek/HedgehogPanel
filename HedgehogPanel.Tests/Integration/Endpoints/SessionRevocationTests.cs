@@ -20,7 +20,7 @@ namespace HedgehogPanel.Tests.Integration.Endpoints;
 [Collection("IntegrationTests")]
 public class SessionRevocationTests : IClassFixture<HedgehogWebApplicationFactory>
 {
-    private const string AdminOnly = "/api/admin/audit"; // answers 401 rather than a redirect when signed out
+    private const string AdminOnly = "/api/admin/audit";
     private const string Me = "/api/me";
 
     private readonly PostgreSqlFixture _db;
