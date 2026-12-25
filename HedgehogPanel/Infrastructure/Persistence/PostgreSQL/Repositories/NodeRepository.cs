@@ -144,6 +144,33 @@ public class NodeRepository : INodeRepository
         return list;
     }
 
+    public async Task<IReadOnlyList<NodeSummary>> ListForOwnerAsync(Guid userGuid)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        // Only the columns the owner of a server may see, so the address, the daemon token and the
+        // rest are never read here. The same rule of ownership as the server list.
+        const string sql = @"
+            SELECT n.uuid, n.name, n.status
+            FROM nodes n
+            WHERE EXISTS (SELECT 1 FROM servers s
+                          JOIN server_owners so ON s.uuid = so.server_uuid
+                          WHERE s.node_uuid = n.uuid AND so.user_uuid = @userGuid)
+            ORDER BY n.name";
+        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        cmd.Parameters.AddWithValue("@userGuid", userGuid);
+
+        var list = new List<NodeSummary>();
+        await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
+        while (await reader.ReadAsync())
+        {
+            list.Add(new NodeSummary(reader.GetGuid(0), reader.GetString(1), Enum.Parse<NodeStatus>(reader.GetString(2))));
+        }
+
+        return list;
+    }
+
     public async Task<bool> CreateAsync(Node node)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
