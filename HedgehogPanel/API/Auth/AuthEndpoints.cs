@@ -29,7 +29,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IDataProvider dataProvider, HedgehogConfig config) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IUserSessionRepository sessions, IDataProvider dataProvider, HedgehogConfig config) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -93,6 +93,14 @@ public static class AuthEndpoints
                 var started = ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
                 var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, session);
 
+                // Stored before the cookie is made: if that fails, nobody is signed in. A session
+                // this browser already has ends with it, since its cookie is replaced and nobody
+                // could sign it out any more.
+                var sessionId = Guid.NewGuid();
+                Guid? replaced = Guid.TryParse(ctx.User.FindFirst(SessionPolicy.IdClaimType)?.Value, out var current) ? current : null;
+                await sessions.StartAsync(
+                    new NewUserSession(sessionId, account.Guid, started, staySignedIn, ip, ctx.Request.Headers.UserAgent), replaced);
+
                 var claims = new List<Claim>
                 {
                     // FullName is empty, never null, for an account without names, such as one from the setup.
@@ -101,6 +109,7 @@ public static class AuthEndpoints
                     new Claim("username", account.Username),
                     new Claim("guid", account.Guid.ToString()),
                     new Claim(SessionStamp.ClaimType, SessionStamp.Of(session)),
+                    new Claim(SessionPolicy.IdClaimType, sessionId.ToString()),
                     new Claim(SessionPolicy.StartedClaimType, SessionPolicy.FormatStarted(started)),
                     new Claim(SessionPolicy.PersistentClaimType, staySignedIn ? "true" : "false")
                 };
@@ -178,13 +187,17 @@ public static class AuthEndpoints
             .AllowAnonymous();
 
         // Logout API
-        endpoints.MapPost("/api/logout", async (HttpContext ctx) =>
+        endpoints.MapPost("/api/logout", async (HttpContext ctx, IUserSessionRepository sessions, TimeProvider time) =>
         {
-            var username = ctx.User?.Identity?.Name ?? "Unknown";
-            var guidClaim = ctx.User?.FindFirst("guid")?.Value;
-            Guid? userGuid = guidClaim != null ? Guid.Parse(guidClaim) : null;
+            // Only signed-in users get here, and every accepted cookie names its account and session.
+            var username = ctx.User.Identity?.Name ?? "Unknown";
+            var userGuid = Guid.Parse(ctx.User.FindFirst("guid")!.Value);
+            var sessionId = Guid.Parse(ctx.User.FindFirst(SessionPolicy.IdClaimType)!.Value);
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
+            // The session itself first, so no copy of the cookie works any more. If that fails, the
+            // request fails and the browser keeps its cookie, to try again.
+            await sessions.RevokeAsync(sessionId, userGuid, "logout", time.GetUtcNow());
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             Logger.Information("User {Username} logged out.", username);
 
