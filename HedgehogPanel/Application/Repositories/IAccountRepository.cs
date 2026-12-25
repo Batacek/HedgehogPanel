@@ -9,9 +9,11 @@ namespace HedgehogPanel.Application.Repositories;
 /// What a signed-in session depends on. When any of the first four change, such as the password
 /// or membership in the admin group, sessions signed in before the change end.
 /// <see cref="StaySignedInDenied"/> is whether the account, or a group it is in, may not keep a
-/// session after the browser closes; it ends only such sessions.
+/// session after the browser closes; it ends only such sessions. <see cref="Session"/> is the
+/// session that was asked for, or null when this account has no such session.
 /// </summary>
-public sealed record AccountSessionState(Guid Id, string Username, string PasswordHash, bool IsAdmin, bool StaySignedInDenied = false);
+public sealed record AccountSessionState(
+    Guid Id, string Username, string PasswordHash, bool IsAdmin, bool StaySignedInDenied = false, StoredSession? Session = null);
 
 public interface IAccountRepository
 {
@@ -59,8 +61,10 @@ public interface IAccountRepository
     /// Reads what a session of the account depends on, in one query. Membership in the admin
     /// group is matched without regard to case, as at sign-in.
     /// </summary>
+    /// <param name="id">The GUID of the account.</param>
+    /// <param name="sessionId">A session to read along with it; one of another account is not found.</param>
     /// <returns>The current state, or null if no account has this GUID.</returns>
-    Task<AccountSessionState?> GetSessionStateAsync(Guid id);
+    Task<AccountSessionState?> GetSessionStateAsync(Guid id, Guid? sessionId = null);
 
     /// <summary>
     /// Asynchronously retrieves a paginated list of accounts.
