@@ -32,6 +32,8 @@ const callNode = async (path, method, body) => {
 
 /* What to tell the user about a failed call: one text per daemon failure kind. */
 const failureMessage = (t, result) => {
+  /* Why an address is not allowed, and which setting decides, only the server knows. */
+  if (result.failure === "InvalidAddress" && result.error) return t("node.failure.InvalidAddress") + " " + result.error;
   if (result.failure) return t("node.failure." + result.failure, t("node.failure.generic"));
   if (result.status === 409) return t("node.failure.duplicate");
   return result.error || t("node.failure.generic");
