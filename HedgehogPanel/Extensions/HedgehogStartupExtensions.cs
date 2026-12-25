@@ -134,6 +134,7 @@ public static class HedgehogStartupExtensions
         
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
+        builder.Services.AddSingleton<IUserSessionRepository, UserSessionRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
         // The schema first: everything after it may rely on the current tables and columns.
         builder.Services.AddHostedService<SchemaMigrationStartup>();
@@ -267,6 +268,7 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<SecurityEventThrottle>();
         builder.Services.AddHostedService<SecurityEventThrottleFlush>();
         builder.Services.AddHostedService<AuditLogRetention>();
+        builder.Services.AddHostedService<SessionCleanup>();
         builder.Services.AddSingleton<ILockoutSettings, LockoutSettings>();
         builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
 
@@ -285,8 +287,8 @@ public static class HedgehogStartupExtensions
                 options.Cookie.SameSite = builder.Environment.IsDevelopment() ? SameSiteMode.Lax : SameSiteMode.Strict;
                 options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
                 options.SlidingExpiration = true;
-                // Every cookie is checked against its account, so a deleted, locked or changed
-                // account loses its sessions at once.
+                // Every cookie is checked against its session and its account, so signing out, or
+                // deleting, locking or changing the account, ends the session at once.
                 options.EventsType = typeof(SessionCookieEvents);
             });
         builder.Services.AddSingleton<SessionCookieEvents>();
