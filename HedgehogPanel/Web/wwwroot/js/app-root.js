@@ -58,6 +58,7 @@ const App = () => {
   const [serverId, setServerId] = React.useState(() => parseHash().serverId);
   const [sidebarMode, setSidebarMode] = React.useState("expanded");
   const [profileEdits, setProfileEdits] = React.useState({});
+  const [signOutFailed, setSignOutFailed] = React.useState(false);
 
   /* Load real data from backend on mount. */
   React.useEffect(() => {
@@ -139,19 +140,26 @@ const App = () => {
     setRefreshing(true);
     window.__hh_load_data().then(() => setDataVersion(v => v + 1)).catch(() => setDataVersion(v => v + 1)).finally(() => setRefreshing(false));
   }, [refreshing]);
+
+  /* Real logout. The login page appears only once the session is over; leaving after a failure
+     would look like being signed out while the session goes on. */
+  const signOut = async () => {
+    setSignOutFailed(false);
+    const post = () => window.__hh_api("/api/logout", {
+      method: "POST"
+    }).catch(() => null);
+    let res = await post();
+    if (res && res.status === 400) {
+      /* A CSRF token from before the session ended or the database was away. Asking who is
+         signed in brings a new one, and tells whether there is still anything to sign out. */
+      const me = await window.__hh_api("/api/me").catch(() => null);
+      res = me && me.ok ? await post() : me;
+    }
+    if (res && (res.ok || res.status === 401)) window.__hh_to_login();else setSignOutFailed(true);
+  };
   const nav = key => {
     if (key === "login") {
-      /* Real logout: POST /api/logout then redirect to login page. */
-      const csrfToken = (document.cookie.split("; ").find(r => r.startsWith("XSRF-TOKEN=")) || "=").split("=").slice(1).join("=");
-      fetch("/api/logout", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "X-CSRF-Token": csrfToken
-        }
-      }).finally(() => {
-        window.location.href = "/html/login.html";
-      });
+      signOut();
       return;
     }
     setPage(key);
@@ -234,7 +242,10 @@ const App = () => {
   }), window.CURRENT_USER?.mode === "Demo" && /*#__PURE__*/React.createElement("div", {
     className: "demo-banner",
     role: "status"
-  }, t("demo.banner")), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
+  }, t("demo.banner")), signOutFailed && /*#__PURE__*/React.createElement("div", {
+    className: "note danger signout-failed",
+    role: "alert"
+  }, t("top.signout_failed")), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
     user: user,
     onNav: nav,
     onOpenServer: openServer
