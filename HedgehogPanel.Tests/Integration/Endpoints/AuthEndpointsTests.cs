@@ -102,11 +102,9 @@ public class AuthEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var response = await client.GetAsync("/api/me");
 
-        // Cookie auth challenges an unauthenticated API call with a redirect to the
-        // login page; depending on configuration it may also surface as 401.
-        Assert.True(
-            response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.Unauthorized,
-            $"Expected redirect or 401 but got {(int)response.StatusCode}.");
+        // Not a redirect to the login page, which a script would follow and take for an answer.
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(response.Headers.Location);
     }
 
     // ----- /api/logout -----
