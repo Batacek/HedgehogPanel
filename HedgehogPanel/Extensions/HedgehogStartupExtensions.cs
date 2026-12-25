@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using Serilog;
 using HedgehogPanel.API;
+using HedgehogPanel.API.Nodes;
 using HedgehogPanel.API.Setup;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
@@ -108,6 +109,15 @@ public static class HedgehogStartupExtensions
         {
             logger.Warning("Daemon.AllowInsecureConnections is on: certificates of daemons are not checked, " +
                            "so anyone between the panel and a daemon can pose as the daemon.");
+        }
+
+        // Created here, so a list that cannot be read stops startup.
+        builder.Services.AddSingleton(new DaemonAddressPolicy(config.Daemon));
+        if (!string.IsNullOrWhiteSpace(config.Daemon.AllowedNetworks) || !string.IsNullOrWhiteSpace(config.Daemon.DeniedNetworks))
+        {
+            logger.Information("Addresses for daemons: allowed {Allowed}, denied {Denied}",
+                string.IsNullOrWhiteSpace(config.Daemon.AllowedNetworks) ? "any" : config.Daemon.AllowedNetworks,
+                string.IsNullOrWhiteSpace(config.Daemon.DeniedNetworks) ? "none" : config.Daemon.DeniedNetworks);
         }
 
         logger.Information("Configuring services...");
@@ -236,6 +246,22 @@ public static class HedgehogStartupExtensions
                 return RateLimitPartition.GetSlidingWindowLimiter($"login:{ip}", _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(5),
+                    SegmentsPerWindow = 5,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                });
+            });
+
+            // Changes to nodes, and calls that make the panel contact a daemon. The Nodes page lists
+            // at most 100 nodes, so even pinging or opening every one of them within five minutes
+            // stays below this; a script trying out addresses through the panel does not.
+            options.AddPolicy(NodeEndpoints.RateLimitPolicy, httpContext =>
+            {
+                var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
+                return RateLimitPartition.GetSlidingWindowLimiter($"nodes:{ip}", _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 120,
                     Window = TimeSpan.FromMinutes(5),
                     SegmentsPerWindow = 5,
                     QueueLimit = 0,
