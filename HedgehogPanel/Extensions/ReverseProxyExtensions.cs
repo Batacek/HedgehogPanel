@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Net;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Configuration;
@@ -95,30 +94,6 @@ public static class ReverseProxyExtensions
     }
 
     /// <summary>Splits <c>10.0.0.5;172.18.0.0/16</c> into proxy addresses and networks.</summary>
-    public static (IPAddress[] Proxies, System.Net.IPNetwork[] Networks) ParseTrustedProxies(string? value)
-    {
-        var entries = (value ?? string.Empty)
-            .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        var proxies = entries.Where(e => !e.Contains('/')).Select(ParseAddress).ToArray();
-        var networks = entries.Where(e => e.Contains('/')).Select(ParseNetwork).ToArray();
-        return (proxies, networks);
-    }
-
-    private static IPAddress ParseAddress(string entry) =>
-        IPAddress.TryParse(entry, out var address)
-            ? address
-            : throw new InvalidOperationException(
-                $"Security.TrustedProxies contains '{entry}', which is not an IP address or a CIDR network.");
-
-    private static System.Net.IPNetwork ParseNetwork(string entry)
-    {
-        if (entry.IndexOf('/') > 0 && System.Net.IPNetwork.TryParse(entry, out var network))
-        {
-            return network;
-        }
-
-        throw new InvalidOperationException(
-            $"Security.TrustedProxies contains '{entry}', which is not a valid CIDR network such as 10.0.0.0/8.");
-    }
+    public static (IPAddress[] Proxies, System.Net.IPNetwork[] Networks) ParseTrustedProxies(string? value) =>
+        NetworkList.Parse(value, "Security.TrustedProxies");
 }
