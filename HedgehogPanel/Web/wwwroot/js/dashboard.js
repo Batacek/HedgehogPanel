@@ -9,6 +9,8 @@ const DashboardPage = ({
   refreshing
 }) => {
   const t = useT();
+  /* Only administrators are told how to reach a node and when it was last seen. */
+  const isAdmin = !!user?.isAdmin;
   return /*#__PURE__*/React.createElement("div", {
     className: "page"
   }, /*#__PURE__*/React.createElement("div", {
@@ -150,7 +152,7 @@ const DashboardPage = ({
     className: "card-head"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", null, t("dash.nodes.title")), /*#__PURE__*/React.createElement("div", {
     className: "sub"
-  }, t("dash.nodes.sub"))), /*#__PURE__*/React.createElement("button", {
+  }, t("dash.nodes.sub"))), isAdmin && /*#__PURE__*/React.createElement("button", {
     className: "btn ghost sm",
     onClick: () => onNav?.("nodes")
   }, t("page.nodes.title"), " ", /*#__PURE__*/React.createElement(Icon, {
@@ -161,7 +163,7 @@ const DashboardPage = ({
     icon: "node"
   }) : /*#__PURE__*/React.createElement("table", {
     className: "table"
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Node"), /*#__PURE__*/React.createElement("th", null, "Server"), /*#__PURE__*/React.createElement("th", null, t("common.address")), /*#__PURE__*/React.createElement("th", null, t("common.status")), /*#__PURE__*/React.createElement("th", null, t("common.last_seen")), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, NODES.slice(0, 5).map(n => {
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Node"), /*#__PURE__*/React.createElement("th", null, "Server"), isAdmin && /*#__PURE__*/React.createElement("th", null, t("common.address")), /*#__PURE__*/React.createElement("th", null, t("common.status")), isAdmin && /*#__PURE__*/React.createElement("th", null, t("common.last_seen")), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, NODES.slice(0, 5).map(n => {
     const server = SERVERS.find(s => s.node_uuid === n.uuid);
     return /*#__PURE__*/React.createElement("tr", {
       key: n.uuid
@@ -173,11 +175,11 @@ const DashboardPage = ({
       }
     }, n.name), /*#__PURE__*/React.createElement("span", {
       className: "sub"
-    }, n.description))), /*#__PURE__*/React.createElement("td", null, server?.name || "—"), /*#__PURE__*/React.createElement("td", {
+    }, n.description))), /*#__PURE__*/React.createElement("td", null, server?.name || "—"), isAdmin && /*#__PURE__*/React.createElement("td", {
       className: "mono"
     }, n.ip, ":", n.port), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement(StatusPill, {
       status: n.status
-    })), /*#__PURE__*/React.createElement("td", {
+    })), isAdmin && /*#__PURE__*/React.createElement("td", {
       className: "mono"
     }, n.lastSeen == null ? "\u2014" : fmtAgo(n.lastSeen) + " ago"), /*#__PURE__*/React.createElement("td", {
       className: "actions"
