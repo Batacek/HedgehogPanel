@@ -31,9 +31,7 @@ public static class AuditEndpoints
 
                 return Results.Ok(new { items = page.Select(View), nextCursor });
             })
-            .RequireAuthorization(policy => policy.RequireRole("Admin"))
-            // A script asking for the log gets 401 or 403, not a redirect to the login page.
-            .DisableCookieRedirect();
+            .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         return endpoints;
     }
