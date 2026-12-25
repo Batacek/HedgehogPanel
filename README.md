@@ -138,7 +138,7 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 The panel's responses, error pages included, tell the browser to run only the panel's own scripts and styles, to keep other sites from framing or embedding the panel, and to switch off features it does not use, such as the camera and location (`Content-Security-Policy`, `Permissions-Policy` and related headers). A reverse proxy does not need to add any of them.
 
-Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens.
+Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens. Outside Development every cookie is marked `Secure`, so browsers send it only over HTTPS. Chrome and Firefox make an exception for `localhost`, Safari does not. The session cookie and the one that protects against cross-site request forgery are named `__Host-HedgehogAuth` and `__Host-HedgehogCsrf`; browsers let no other host of the same domain set a cookie with such a name. They had other names before, so updating to this version signs everyone out once.
 
 The panel keeps a record of every session in the database (`user_sessions`: whose it is, when it started and was last used, the address and browser it was started from). Signing out ends the session itself, not just the browser's copy of the cookie, so a copy taken before does not work any more. Other sessions of the same user go on. Signing in again in the same browser ends the session it had. If the panel cannot end the session, for example because the database is down, signing out fails with a message instead of pretending that it worked.
 
