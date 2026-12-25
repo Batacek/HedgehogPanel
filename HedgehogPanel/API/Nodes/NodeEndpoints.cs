@@ -16,6 +16,12 @@ namespace HedgehogPanel.API.Nodes;
 
 public static class NodeEndpoints
 {
+    /// <summary>
+    /// The rate limit of every endpoint that changes nodes or makes the panel contact a daemon,
+    /// here and in <see cref="NodeDaemonEndpoints"/>. Reading the list of nodes is not one of them.
+    /// </summary>
+    public const string RateLimitPolicy = "NodeRateLimit";
+
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(NodeEndpoints));
 
     public static IEndpointRouteBuilder MapNodeEndpoints(this IEndpointRouteBuilder endpoints)
@@ -70,7 +76,7 @@ public static class NodeEndpoints
         }).RequireAuthorization();
 
         // POST /api/nodes - Create a new node
-        endpoints.MapPost("/api/nodes", async (HttpContext ctx, INodeRepository nodeRepository, CreateNodeRequest request) =>
+        endpoints.MapPost("/api/nodes", async (HttpContext ctx, INodeRepository nodeRepository, DaemonAddressPolicy addresses, CreateNodeRequest request) =>
         {
             try
             {
@@ -87,10 +93,19 @@ public static class NodeEndpoints
                     description: request.Description
                 );
 
+                if (addresses.Check(node.IpAddress) is { } refusal)
+                {
+                    await LogChangeAsync(ctx, "Node.Created", false,
+                        new { name = ForAudit(node.Name), address = ForAudit(node.IpAddress), port = node.Port, reason = refusal });
+                    return Results.BadRequest(new { error = refusal });
+                }
+
                 var created = await nodeRepository.CreateAsync(node);
                 if (created)
                 {
                     Logger.Information("Node created successfully: {NodeId}", node.Guid);
+                    await LogChangeAsync(ctx, "Node.Created", true,
+                        new { nodeId = node.Guid, name = ForAudit(node.Name), address = ForAudit(node.IpAddress), port = node.Port });
                     return Results.Ok(new { id = node.Guid.ToString(), message = "Node created successfully" });
                 }
 
@@ -101,10 +116,10 @@ public static class NodeEndpoints
             {
                 return Rejected(ex, "POST /api/nodes");
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(RateLimitPolicy);
 
         // PUT /api/nodes/{id} - Update an existing node
-        endpoints.MapPut("/api/nodes/{id}", async (HttpContext ctx, INodeRepository nodeRepository, string id, UpdateNodeRequest request) =>
+        endpoints.MapPut("/api/nodes/{id}", async (HttpContext ctx, INodeRepository nodeRepository, DaemonAddressPolicy addresses, string id, UpdateNodeRequest request) =>
         {
             try
             {
@@ -125,29 +140,52 @@ public static class NodeEndpoints
                     return Results.NotFound(new { error = "Node not found" });
                 }
 
-                // Only the operator-editable fields come from the request. UpdateAsync writes
-                // nothing else, so pairing state belongs to the pairing flow and survives an edit.
+                // Only the operator-editable fields come from the request. UpdateAsync writes nothing
+                // else, except that it removes the pairing when the node moves without a pinned key.
                 var updatedNode = new Node(
                     guid: nodeGuid,
                     name: request.Name.Trim(),
                     ipAddress: NodeInputPolicy.NormalizeAddress(request.IpAddress),
                     port: request.Port,
-                    description: request.Description,
-                    status: existingNode.Status,
-                    daemonUuid: existingNode.DaemonUuid,
-                    daemonVersion: existingNode.DaemonVersion,
-                    protocolVersion: existingNode.ProtocolVersion,
-                    daemonToken: existingNode.DaemonToken,
-                    lastError: existingNode.LastError,
-                    lastSeen: existingNode.LastSeen,
-                    createdAt: existingNode.CreatedAt
+                    description: request.Description
                 );
 
-                var updated = await nodeRepository.UpdateAsync(updatedNode);
-                if (updated)
+                if (addresses.Check(updatedNode.IpAddress) is { } refusal)
                 {
-                    Logger.Information("Node updated successfully: {NodeId}", nodeGuid);
-                    return Results.Ok(new { message = "Node updated successfully" });
+                    await LogChangeAsync(ctx, "Node.Updated", false, new
+                    {
+                        nodeId = nodeGuid,
+                        name = ForAudit(updatedNode.Name),
+                        address = ForAudit(updatedNode.IpAddress),
+                        port = updatedNode.Port,
+                        previousAddress = ForAudit(existingNode.IpAddress),
+                        previousPort = existingNode.Port,
+                        reason = refusal
+                    });
+                    return Results.BadRequest(new { error = refusal });
+                }
+
+                var update = await nodeRepository.UpdateAsync(updatedNode);
+                if (update != null)
+                {
+                    Logger.Information("Node updated successfully: {NodeId}; pairing removed: {PairingRemoved}", nodeGuid, update.PairingRemoved);
+                    await LogChangeAsync(ctx, "Node.Updated", true, new
+                    {
+                        nodeId = nodeGuid,
+                        name = ForAudit(updatedNode.Name),
+                        address = ForAudit(updatedNode.IpAddress),
+                        port = updatedNode.Port,
+                        previousAddress = ForAudit(update.PreviousAddress),
+                        previousPort = update.PreviousPort,
+                        pairingRemoved = update.PairingRemoved
+                    });
+                    return Results.Ok(new
+                    {
+                        message = update.PairingRemoved
+                            ? "Node updated. Its address changed, so its pairing was removed: pair the node again."
+                            : "Node updated successfully",
+                        pairingRemoved = update.PairingRemoved
+                    });
                 }
 
                 Logger.Warning("Failed to update node: {NodeId}", nodeGuid);
@@ -157,7 +195,7 @@ public static class NodeEndpoints
             {
                 return Rejected(ex, "PUT /api/nodes/{id}");
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(RateLimitPolicy);
 
         // DELETE /api/nodes/{id} - Delete a node
         // Unexpected failures are left to the global exception handler, which logs them
@@ -171,16 +209,20 @@ public static class NodeEndpoints
 
             Logger.Debug("Deleting node: {NodeId}", nodeGuid);
 
+            // Read first, so the audit log can say what was deleted.
+            var node = await nodeRepository.GetByGuidAsync(nodeGuid);
             var deleted = await nodeRepository.DeleteAsync(nodeGuid);
             if (deleted)
             {
                 Logger.Information("Node deleted successfully: {NodeId}", nodeGuid);
+                await LogChangeAsync(ctx, "Node.Deleted", true,
+                    new { nodeId = nodeGuid, name = ForAudit(node?.Name), address = ForAudit(node?.IpAddress), port = node?.Port });
                 return Results.Ok(new { message = "Node deleted successfully" });
             }
 
             Logger.Warning("Failed to delete node or node not found: {NodeId}", nodeGuid);
             return Results.NotFound(new { error = "Node not found" });
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(RateLimitPolicy);
 
         return endpoints;
     }
@@ -205,6 +247,34 @@ public static class NodeEndpoints
             name = node.Name,
             status = node.Status.ToString()
         }));
+    }
+
+    private static Task LogChangeAsync(HttpContext ctx, string eventType, bool success, object metadata)
+    {
+        var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
+        Guid? actorGuid = Guid.TryParse(actorGuidClaim, out var parsed) ? parsed : null;
+
+        return Logger.LogSecurityEventAsync(new SecurityEvent(
+            eventType,
+            null,
+            actorGuid,
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            ctx.Request.Headers["User-Agent"],
+            success,
+            metadata
+        ));
+    }
+
+    /// <summary>
+    /// Text an administrator typed, as it goes into the audit log. The database cannot store a NUL
+    /// character in the event's details and would drop the whole event, so control characters are
+    /// written out. Text longer than the audit log shows is cut; an IPv6 zone can have any length.
+    /// </summary>
+    private static string? ForAudit(string? text)
+    {
+        if (text == null) return null;
+        if (text.Length > AuditEventDetails.MaxValueLength) text = text[..AuditEventDetails.MaxValueLength];
+        return ControlCharacterEnricher.Escape(text);
     }
 
     /// <summary>

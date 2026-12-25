@@ -60,7 +60,7 @@ public sealed class DaemonTlsWireTests : IAsyncLifetime
         identity.Setup(i => i.PanelUuid).Returns(_panelUuid);
         var authorities = new Mock<IDaemonCertificateAuthorities>();
         authorities.Setup(a => a.CertificatesAsync()).ReturnsAsync(() => _authorities.ToArray());
-        return new NodeDaemonService(new DaemonGrpcClientFactory(), identity.Object, config, authorities.Object);
+        return new NodeDaemonService(new DaemonGrpcClientFactory(new DaemonAddressPolicy(config.Daemon)), identity.Object, config, authorities.Object);
     }
 
     private Node Unpaired() => new(Guid.NewGuid(), "node", "127.0.0.1", _server.Port);

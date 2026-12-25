@@ -226,6 +226,25 @@ public class ConfigLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData("AllowedNetworks")]
+    [InlineData("DeniedNetworks")]
+    public void Load_WithNetworksForDaemonsAsAList_StopsInsteadOfIgnoringThem(string setting)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => ConfigLoader.Load([$"--Daemon:{setting}:0=10.0.0.0/8"]));
+
+        Assert.Contains($"Daemon.{setting}", ex.Message);
+    }
+
+    [Fact]
+    public void Load_ReadsTheNetworksForDaemons()
+    {
+        var config = ConfigLoader.Load(["--Daemon:AllowedNetworks=10.0.0.0/8;100.64.0.0/10", "--Daemon:DeniedNetworks=10.0.0.1"]);
+
+        Assert.Equal("10.0.0.0/8;100.64.0.0/10", config.Daemon.AllowedNetworks);
+        Assert.Equal("10.0.0.1", config.Daemon.DeniedNetworks);
+    }
+
     [Fact]
     public void HedgehogConfig_DatabaseConnectionString_IsFormatted()
     {

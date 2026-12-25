@@ -32,13 +32,18 @@ public static class AuditEventDetails
         ["unlockedIp"] = "unlockedIp",
         ["maxFailedAttempts"] = "maxFailedAttempts",
         ["lockoutMinutes"] = "lockoutMinutes",
-        // Daemons and their certificate authorities.
+        // Nodes, their daemons and certificate authorities.
         ["nodeId"] = "nodeId",
         ["daemonUuid"] = "daemonUuid",
         ["failure"] = "failure",
         ["fingerprint"] = "fingerprint",
         ["name"] = "name",
         ["id"] = "id",
+        ["address"] = "address",
+        ["port"] = "port",
+        ["previousAddress"] = "previousAddress",
+        ["previousPort"] = "previousPort",
+        ["pairingRemoved"] = "pairingRemoved",
         // The first-run setup.
         ["replaced"] = "replaced",
         // Summaries of events left out during a flood.

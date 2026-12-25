@@ -46,7 +46,7 @@ public static class NodeDaemonEndpoints
             {
                 return Failed(ex, "POST /api/nodes/{Id}/register", id);
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(NodeEndpoints.RateLimitPolicy);
 
         // POST /api/nodes/{id}/ping - Handshake with the node's daemon and store the outcome
         endpoints.MapPost("/api/nodes/{id}/ping", async (HttpContext ctx, INodeConnectionService connections, string id) =>
@@ -65,7 +65,7 @@ public static class NodeDaemonEndpoints
             {
                 return Failed(ex, "POST /api/nodes/{Id}/ping", id);
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(NodeEndpoints.RateLimitPolicy);
 
         // POST /api/nodes/{id}/trust-key - Trust another TLS key for the node's daemon
         endpoints.MapPost("/api/nodes/{id}/trust-key", async (HttpContext ctx, INodeConnectionService connections, string id, TrustKeyRequest request) =>
@@ -90,7 +90,7 @@ public static class NodeDaemonEndpoints
             {
                 return Failed(ex, "POST /api/nodes/{Id}/trust-key", id);
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(NodeEndpoints.RateLimitPolicy);
 
         // GET /api/nodes/{id}/health - Read the load on the node's host
         endpoints.MapGet("/api/nodes/{id}/health", async (HttpContext ctx, INodeConnectionService connections, string id) =>
@@ -116,7 +116,7 @@ public static class NodeDaemonEndpoints
             {
                 return Failed(ex, "GET /api/nodes/{Id}/health", id);
             }
-        }).RequireAuthorization(policy => policy.RequireRole("Admin"));
+        }).RequireAuthorization(policy => policy.RequireRole("Admin")).RequireRateLimiting(NodeEndpoints.RateLimitPolicy);
 
         return endpoints;
     }
@@ -170,7 +170,8 @@ public static class NodeDaemonEndpoints
         DaemonFailure.InvalidOneTimeCode or DaemonFailure.InvalidRequest
             or DaemonFailure.KeyCheckMismatch => StatusCodes.Status400BadRequest,
         DaemonFailure.NotPaired or DaemonFailure.AlreadyRegistered or DaemonFailure.Incompatible
-            or DaemonFailure.IdentityMismatch or DaemonFailure.KeyMismatch => StatusCodes.Status409Conflict,
+            or DaemonFailure.IdentityMismatch or DaemonFailure.KeyMismatch
+            or DaemonFailure.AddressChanged => StatusCodes.Status409Conflict,
         DaemonFailure.NotSupported => StatusCodes.Status501NotImplemented,
         DaemonFailure.Timeout => StatusCodes.Status504GatewayTimeout,
         _ => StatusCodes.Status502BadGateway

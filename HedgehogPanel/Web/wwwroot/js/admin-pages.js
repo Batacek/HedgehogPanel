@@ -632,7 +632,7 @@ const AUDIT_CATEGORIES = {
   all: null,
   auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.Login.RateLimited"],
   security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.EventsSuppressed", "Session.Revoked"],
-  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Paired", "Node.KeyTrusted"],
+  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
   system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
 };
 const AUDIT_DECORATION = {
@@ -656,6 +656,9 @@ const AUDIT_DECORATION = {
   "Security.SessionSettingsUpdated": { ico: "settings", tone: "default" },
   "Daemon.AuthorityAdded": { ico: "shield", tone: "warn" },
   "Daemon.AuthorityRemoved": { ico: "shield", tone: "default" },
+  "Node.Created": { ico: "node", tone: "ok" },
+  "Node.Updated": { ico: "node", tone: "default" },
+  "Node.Deleted": { ico: "trash", tone: "danger" },
   "Node.Paired": { ico: "node", tone: "ok" },
   "Node.KeyTrusted": { ico: "key", tone: "warn" },
   "Setup.Started": { ico: "info", tone: "default" },

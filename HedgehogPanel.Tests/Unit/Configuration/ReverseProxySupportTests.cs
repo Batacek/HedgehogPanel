@@ -128,7 +128,8 @@ public class ReverseProxySupportTests
     [InlineData("example.com/8")]
     public void InvalidTrustedProxies_StopStartup(string value)
     {
-        Assert.Throws<InvalidOperationException>(() => ReverseProxyExtensions.ParseTrustedProxies(value));
+        var ex = Assert.Throws<InvalidOperationException>(() => ReverseProxyExtensions.ParseTrustedProxies(value));
+        Assert.Contains("Security.TrustedProxies", ex.Message);
     }
 
     [Fact]

@@ -30,7 +30,7 @@ public class NodeConnectionServiceTlsTests
             new HedgehogConfig { Daemon = new DaemonConfig { UseTls = true } });
         _nodes.Setup(n => n.SavePairingAsync(It.IsAny<Node>())).Callback<Node>(n => _savedPairing = n).ReturnsAsync(true);
         _nodes.Setup(n => n.SaveDaemonStateAsync(It.IsAny<Node>())).Callback<Node>(n => _savedState = n).ReturnsAsync(true);
-        _nodes.Setup(n => n.SaveKeyPinAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>())).ReturnsAsync(true);
+        _nodes.Setup(n => n.SaveKeyPinAsync(It.IsAny<Node>(), It.IsAny<string>())).ReturnsAsync(true);
         _daemons.Setup(d => d.ProbeAsync(It.IsAny<Node>(), It.IsAny<PairingKeyCheck?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DaemonProbe("2.0.0", ProtocolCompatibility.Full, TimeSpan.FromSeconds(5)));
     }
@@ -80,7 +80,7 @@ public class NodeConnectionServiceTlsTests
 
         var result = await _service.PingAsync(node.Guid);
 
-        _nodes.Verify(n => n.SaveKeyPinAsync(node.Guid, Pin, null), Times.Once);
+        _nodes.Verify(n => n.SaveKeyPinAsync(node, Pin), Times.Once);
         Assert.Equal(Pin, result.Node.DaemonKeyPin);
     }
 
@@ -92,7 +92,7 @@ public class NodeConnectionServiceTlsTests
 
         await _service.PingAsync(node.Guid);
 
-        _nodes.Verify(n => n.SaveKeyPinAsync(node.Guid, Pin, OtherPin), Times.Once);
+        _nodes.Verify(n => n.SaveKeyPinAsync(node, Pin), Times.Once);
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class NodeConnectionServiceTlsTests
 
         await _service.PingAsync(node.Guid);
 
-        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Node>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public class NodeConnectionServiceTlsTests
         var result = await _service.TrustKeyAsync(node.Guid, "SHA256:" + Pin, null);
 
         _daemons.Verify(d => d.HandshakeAsync(It.Is<Node>(n => n.DaemonKeyPin == Pin), It.IsAny<CancellationToken>()), Times.Once);
-        _nodes.Verify(n => n.SaveKeyPinAsync(node.Guid, Pin, OtherPin), Times.Once);
+        _nodes.Verify(n => n.SaveKeyPinAsync(node, Pin), Times.Once);
         Assert.Equal(Pin, result.Node.DaemonKeyPin);
         Assert.Equal(NodeStatus.Online, result.Node.Status);
     }
@@ -142,7 +142,7 @@ public class NodeConnectionServiceTlsTests
 
         await Assert.ThrowsAsync<DaemonException>(() => _service.TrustKeyAsync(node.Guid, Pin, null));
 
-        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Node>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -154,7 +154,20 @@ public class NodeConnectionServiceTlsTests
         var ex = await Assert.ThrowsAsync<DaemonException>(() => _service.TrustKeyAsync(node.Guid, Pin, null));
 
         Assert.Equal(DaemonFailure.KeyMismatch, ex.Failure);
-        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+        _nodes.Verify(n => n.SaveKeyPinAsync(It.IsAny<Node>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TrustKey_WhenTheNodeMovedMeanwhile_IsRefusedAndStoresNoState()
+    {
+        var node = PairedNode(OtherPin);
+        HandshakeTrusts(Pin, DaemonKeyTrust.Pinned);
+        _nodes.Setup(n => n.SaveKeyPinAsync(It.IsAny<Node>(), It.IsAny<string>())).ReturnsAsync(false);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => _service.TrustKeyAsync(node.Guid, Pin, null));
+
+        Assert.Contains("address", error.Message);
+        Assert.Null(_savedState);
     }
 
     [Fact]

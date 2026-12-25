@@ -49,7 +49,7 @@ public class DaemonWireTests : IAsyncLifetime
         };
         var identity = new Mock<IPanelIdentityProvider>();
         identity.Setup(i => i.PanelUuid).Returns(_panelUuid);
-        return new NodeDaemonService(new DaemonGrpcClientFactory(), identity.Object, config);
+        return new NodeDaemonService(new DaemonGrpcClientFactory(new DaemonAddressPolicy(config.Daemon)), identity.Object, config);
     }
 
     private Node Unpaired(int? port = null) =>

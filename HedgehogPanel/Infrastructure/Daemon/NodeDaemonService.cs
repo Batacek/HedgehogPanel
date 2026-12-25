@@ -181,6 +181,12 @@ public class NodeDaemonService : INodeDaemonService
                 }
             }
 
+            // The panel does not connect to this address, so nothing was sent; neither does another try.
+            if (RefusedAddress(failure) is { } refused)
+            {
+                throw new DaemonException(refused.Failure, refused.Message, failure);
+            }
+
             // A refused key is not transient: trying again would only meet the same key.
             if (tls?.Trust == DaemonKeyTrust.Refused)
             {
@@ -255,6 +261,17 @@ public class NodeDaemonService : INodeDaemonService
         {
             throw new DaemonException(DaemonFailure.InvalidAddress, $"'{address}' is not a usable daemon address.", ex);
         }
+    }
+
+    /// <summary>Why the address was refused, when that is what the call failed on.</summary>
+    private static DaemonException? RefusedAddress(RpcException ex)
+    {
+        for (var e = ex.Status.DebugException; e != null; e = e.InnerException)
+        {
+            if (e is DaemonException { Failure: DaemonFailure.InvalidAddress } refused) return refused;
+        }
+
+        return null;
     }
 
     /// <summary>Whether the call failed while setting up TLS, before any request was sent.</summary>

@@ -75,6 +75,15 @@ public class NodeConnectionService : INodeConnectionService
             // the daemon has to print a new code.
             if (!await _nodes.SavePairingAsync(paired))
             {
+                if (await _nodes.GetByGuidAsync(nodeId) != null)
+                {
+                    // The token belongs to the daemon at the old address and must not be used at the new one.
+                    Logger.Warning("The address of node {NodeId} was changed while it was being paired; the daemon's token is lost.", nodeId);
+                    throw new DaemonException(DaemonFailure.AddressChanged,
+                        $"The address of node '{node.Name}' was changed while it was being paired with the daemon at " +
+                        $"{node.IpAddress}:{node.Port}, so the pairing was not stored. Pair the node again with a new code.");
+                }
+
                 Logger.Warning("Node {NodeId} was deleted while it was being paired; the daemon's token is lost.", nodeId);
                 throw new EntityNotFoundException("Node", nodeId);
             }
@@ -152,9 +161,9 @@ public class NodeConnectionService : INodeConnectionService
                 "Nothing was changed.");
         }
 
-        if (!await _nodes.SaveKeyPinAsync(node.Guid, pin, node.DaemonKeyPin))
+        if (!await _nodes.SaveKeyPinAsync(node, pin))
         {
-            throw new ValidationException("The node's key was changed at the same moment. Look at the node again and retry.");
+            throw new ValidationException("The node's key or address was changed at the same moment. Look at the node again and retry.");
         }
 
         Logger.Warning("Node {NodeId} now trusts the TLS key {Fingerprint}, replacing {Previous}.",
@@ -175,7 +184,7 @@ public class NodeConnectionService : INodeConnectionService
         if (handshake.KeyPin is not { } pin || pin == node.DaemonKeyPin) return node;
         if (handshake.KeyTrust is not (DaemonKeyTrust.FirstUse or DaemonKeyTrust.Authority)) return node;
 
-        if (!await _nodes.SaveKeyPinAsync(node.Guid, pin, node.DaemonKeyPin)) return node;
+        if (!await _nodes.SaveKeyPinAsync(node, pin)) return node;
 
         if (handshake.KeyTrust == DaemonKeyTrust.FirstUse)
         {
@@ -198,7 +207,7 @@ public class NodeConnectionService : INodeConnectionService
     {
         if (!await _nodes.SaveDaemonStateAsync(node))
         {
-            Logger.Debug("Daemon state of node {NodeId} was not stored: the node was paired again or deleted meanwhile.", node.Guid);
+            Logger.Debug("Daemon state of node {NodeId} was not stored: the node was paired again, moved or deleted meanwhile.", node.Guid);
         }
     }
 

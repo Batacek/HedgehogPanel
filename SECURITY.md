@@ -16,6 +16,7 @@ The [README](README.md) describes each of these and its settings.
 - **Database.** The panel connects as a role that can read and change rows but not the schema; schema changes are applied by a separate step with the administrator role. Connections to a remote database can require TLS.
 - **Daemon tokens** are stored encrypted with AES-256-GCM, with the key kept outside the database, and never sent to the browser.
 - **TLS to daemons.** Every connection is TLS 1.3, and the panel pins each daemon's key when it pairs. The pairing code's third part lets the panel check the key before it sends the code. A daemon presenting another key is refused until an administrator trusts the new key.
+- **Addresses of nodes.** The panel does not connect to addresses no daemon can have, such as cloud metadata services, and settings can limit it to the networks where daemons run. A node moved to another address keeps its token only while a pinned key protects it.
 
 ## Cryptography
 

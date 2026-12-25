@@ -47,6 +47,20 @@ public static partial class NodeInputPolicy
         return trimmed.StartsWith('[') && trimmed.EndsWith(']') ? trimmed[1..^1] : trimmed;
     }
 
+    /// <summary>
+    /// Whether two stored addresses are the same one, however they are written: IP addresses by
+    /// their value, host names without regard to case.
+    /// </summary>
+    public static bool IsSameAddress(string first, string second)
+    {
+        // The zone of an IPv6 address (%eth0) names a network interface, and those are case sensitive.
+        if (first.Contains('%') || second.Contains('%')) return first == second;
+
+        return IPAddress.TryParse(first, out var one) && IPAddress.TryParse(second, out var other)
+            ? one.Equals(other)
+            : string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsHost(string address)
     {
         // IPv6 may come with brackets; the panel adds them itself when dialling.
