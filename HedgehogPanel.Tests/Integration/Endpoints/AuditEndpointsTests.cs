@@ -189,7 +189,6 @@ public class AuditEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var response = await client.GetAsync(Route);
 
-        // ASP.NET still names the login page in Location, but as information, not a redirect.
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.DoesNotContain("items", await response.Content.ReadAsStringAsync());
     }
