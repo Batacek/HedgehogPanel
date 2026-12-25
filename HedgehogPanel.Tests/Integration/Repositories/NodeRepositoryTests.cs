@@ -139,7 +139,7 @@ public class NodeRepositoryTests
         var result = await _repository.UpdateAsync(updatedNode);
 
         // Assert
-        Assert.True(result);
+        Assert.Equal(new NodeUpdate("192.168.1.1", 50051, PairingRemoved: false), result);
         var retrieved = await _repository.GetByGuidAsync(node.Guid);
         Assert.NotNull(retrieved);
         Assert.Equal("UpdatedNode", retrieved.Name);
@@ -148,7 +148,7 @@ public class NodeRepositoryTests
     }
 
     [Fact]
-    public async Task UpdateAsync_WhenNotExists_ReturnsFalse()
+    public async Task UpdateAsync_WhenNotExists_ReturnsNull()
     {
         // Arrange
         await _fixture.CleanDatabaseAsync();
@@ -158,7 +158,7 @@ public class NodeRepositoryTests
         var result = await _repository.UpdateAsync(node);
 
         // Assert
-        Assert.False(result);
+        Assert.Null(result);
     }
 
     [Fact]
@@ -276,13 +276,13 @@ public class NodeRepositoryTests
         var daemonUuid = Guid.NewGuid();
         await _repository.SavePairingAsync(new Node(node.Guid, node.Name, node.IpAddress, node.Port,
             status: NodeStatus.Online, daemonUuid: daemonUuid, daemonVersion: "0.1.0",
-            protocolVersion: "2.0.0", daemonToken: "token-value", lastError: "timed out"));
+            protocolVersion: "2.0.0", daemonToken: "token-value", lastError: "timed out", daemonKeyPin: "pin-of-the-key"));
 
         // Act
         await _repository.UpdateAsync(new Node(stale.Guid, "RenamedNode", "192.168.1.99", 50052,
             description: "moved", status: stale.Status, daemonToken: stale.DaemonToken));
 
-        // Assert - the editable fields changed and the pairing survived.
+        // Assert - the editable fields changed and the pairing survived; its pinned key protects it.
         var retrieved = await _repository.GetByGuidAsync(node.Guid);
         Assert.NotNull(retrieved);
         Assert.Equal("RenamedNode", retrieved.Name);
@@ -295,6 +295,7 @@ public class NodeRepositoryTests
         Assert.Equal("2.0.0", retrieved.ProtocolVersion);
         Assert.Equal("token-value", retrieved.DaemonToken);
         Assert.Equal("timed out", retrieved.LastError);
+        Assert.Equal("pin-of-the-key", retrieved.DaemonKeyPin);
         Assert.True(retrieved.IsPaired);
     }
 
@@ -327,7 +328,7 @@ public class NodeRepositoryTests
         var result = await _repository.UpdateAsync(new Node(node.Guid, node.Name, node.IpAddress, node.Port, description: "edited"));
 
         // Assert
-        Assert.True(result);
+        Assert.NotNull(result);
         var retrieved = await _repository.GetByGuidAsync(node.Guid);
         Assert.Equal("edited", retrieved!.Description);
     }
@@ -616,12 +617,13 @@ public class NodeRepositoryTests
         await _fixture.CleanDatabaseAsync();
         var node = TestDataBuilder.CreateTestNode("RepinnedNode", "192.168.1.81", 50051);
         await _repository.CreateAsync(node);
-        await _repository.SavePairingAsync(node.WithPairing(Guid.NewGuid(), "token-value", "2.0.0", DateTime.UtcNow));
+        var paired = node.WithPairing(Guid.NewGuid(), "token-value", "2.0.0", DateTime.UtcNow);
+        await _repository.SavePairingAsync(paired);
 
-        Assert.True(await _repository.SaveKeyPinAsync(node.Guid, "first", replacing: null));
-        Assert.False(await _repository.SaveKeyPinAsync(node.Guid, "from-a-stale-read", replacing: null));
-        Assert.False(await _repository.SaveKeyPinAsync(node.Guid, "from-a-stale-read", replacing: "another"));
-        Assert.True(await _repository.SaveKeyPinAsync(node.Guid, "second", replacing: "first"));
+        Assert.True(await _repository.SaveKeyPinAsync(paired, "first"));
+        Assert.False(await _repository.SaveKeyPinAsync(paired, "from-a-stale-read"));
+        Assert.False(await _repository.SaveKeyPinAsync(paired.WithKeyPin("another"), "from-a-stale-read"));
+        Assert.True(await _repository.SaveKeyPinAsync(paired.WithKeyPin("first"), "second"));
 
         var retrieved = await _repository.GetByGuidAsync(node.Guid);
         Assert.Equal("second", retrieved!.DaemonKeyPin);
