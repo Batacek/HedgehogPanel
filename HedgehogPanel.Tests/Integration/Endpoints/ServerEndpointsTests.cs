@@ -36,9 +36,7 @@ public class ServerEndpointsTests : IClassFixture<HedgehogWebApplicationFactory>
 
         var response = await client.GetAsync("/api/servers");
 
-        Assert.True(
-            response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.Unauthorized,
-            $"Expected redirect or 401 but got {(int)response.StatusCode}.");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
