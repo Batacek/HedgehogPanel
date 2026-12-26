@@ -459,11 +459,13 @@ const NewNodeModal = ({
     input: {
       autoFocus: true,
       required: true,
+      maxLength: 64,
       placeholder: "node-1"
     }
   }), field("address", t("node.field.address"), {
     input: {
       required: true,
+      maxLength: 253,
       placeholder: "10.0.0.5"
     }
   }), field("port", t("node.field.port"), {
@@ -472,7 +474,9 @@ const NewNodeModal = ({
       inputMode: "numeric"
     }
   }), field("description", t("node.field.description"), {
-    input: {}
+    input: {
+      maxLength: 500
+    }
   }), error && el("div", {
     className: "note danger full"
   }, error)));
