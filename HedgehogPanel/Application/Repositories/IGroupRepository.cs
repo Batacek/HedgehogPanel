@@ -31,9 +31,15 @@ public interface IGroupRepository
     /// <summary>Lists the members of a group together with their priority.</summary>
     Task<IReadOnlyList<GroupMember>> GetMembersAsync(Guid groupGuid);
 
-    /// <summary>Adds a user to a group, or updates the priority if already a member.</summary>
+    /// <summary>
+    /// Adds a user to a group, or updates the priority if already a member. Someone who becomes an
+    /// administrator by it is signed out everywhere.
+    /// </summary>
     Task<bool> AddMemberAsync(Guid groupGuid, Guid userGuid, int priority);
 
-    /// <summary>Removes a user from a group. Returns false if the user was not a member.</summary>
+    /// <summary>
+    /// Removes a user from a group. Returns false if the user was not a member. Someone who is no
+    /// longer an administrator because of it is signed out everywhere.
+    /// </summary>
     Task<bool> RemoveMemberAsync(Guid groupGuid, Guid userGuid);
 }
