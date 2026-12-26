@@ -39,6 +39,16 @@ public class AuditEventDetailsTests
     }
 
     [Fact]
+    public void AChangeOfTheMinimumPasswordLength_IsShown()
+    {
+        var details = AuditEventDetails.From(JsonSerializer.Serialize(new { from = 12, to = 20, isDefault = false }));
+
+        Assert.Equal(12L, details["from"]);
+        Assert.Equal(20L, details["to"]);
+        Assert.Equal(false, details["isDefault"]);
+    }
+
+    [Fact]
     public void KeysNotOnTheList_AreLeftOut()
     {
         var details = AuditEventDetails.From("""{"username":"bob","password":"hunter2","token":"abc","sessionCookie":"x"}""");
