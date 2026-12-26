@@ -15,16 +15,18 @@ public class AccountService : IAccountService
 
     private readonly IAccountRepository _accountRepository;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly PasswordPolicy _passwordPolicy;
     private readonly ILocalIdRegistry _localIds;
 
-    public AccountService(IAccountRepository accountRepository, IPasswordHasher passwordHasher, ILocalIdRegistry localIds)
+    public AccountService(IAccountRepository accountRepository, IPasswordHasher passwordHasher, PasswordPolicy passwordPolicy, ILocalIdRegistry localIds)
     {
         _accountRepository = accountRepository;
         _passwordHasher = passwordHasher;
+        _passwordPolicy = passwordPolicy;
         _localIds = localIds;
     }
 
-    public async Task<Account?> AuthenticateAsync(string username, string password)
+    public async Task<AuthenticatedAccount?> AuthenticateAsync(string username, string password)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
             return null;
@@ -39,15 +41,28 @@ public class AccountService : IAccountService
 
         var (id, passwordHash) = stored.Value;
         var check = _passwordHasher.Verify(password, passwordHash);
+        if (check == PasswordCheck.SucceededNeedsRehash)
+        {
+            var upgraded = await UpgradeHashAsync(id, passwordHash, password);
+            if (upgraded is null)
+            {
+                // Replaced since it was read. Either another sign-in upgraded it, and the password
+                // is still right, or the password was changed; only a second check can tell.
+                stored = await _accountRepository.GetPasswordHashAsync(username);
+                if (stored is null) return null;
+                (id, passwordHash) = stored.Value;
+                check = _passwordHasher.Verify(password, passwordHash);
+            }
+            else
+            {
+                passwordHash = upgraded;
+            }
+        }
         if (check == PasswordCheck.Failed)
             return null;
 
-        if (check == PasswordCheck.SucceededNeedsRehash)
-        {
-            await UpgradeHashAsync(id, password);
-        }
-
-        return await _accountRepository.GetByGuidAsync(id);
+        var account = await _accountRepository.GetByGuidAsync(id);
+        return account == null ? null : new AuthenticatedAccount(account, passwordHash);
     }
 
     public async Task<Account?> GetAccountByUsernameAsync(string username)
@@ -62,7 +77,7 @@ public class AccountService : IAccountService
 
     public async Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null)
     {
-        EnsureAcceptable(password);
+        EnsureAcceptable(username, password);
         email = TextPolicy.Normalize(email) ?? string.Empty;
         firstName = TextPolicy.Normalize(firstName);
         middleName = TextPolicy.Normalize(middleName);
@@ -82,8 +97,39 @@ public class AccountService : IAccountService
         if (newPassword == null)
             return await _accountRepository.UpdateAsync(account);
 
-        EnsureAcceptable(newPassword);
+        EnsureAcceptable(account.Username, newPassword);
         return await _accountRepository.UpdateAsync(account, _passwordHasher.Hash(newPassword));
+    }
+
+    public async Task<PasswordChange> ChangePasswordAsync(
+        Guid userId, string currentPassword, string newPassword, Func<AccountSessionState, NewUserSession> newSession)
+    {
+        var before = await _accountRepository.GetSessionStateAsync(userId);
+        if (before is null) return new PasswordChange(PasswordChangeOutcome.ChangedMeanwhile);
+
+        // The new password first: refusing it says nothing about whether the current one is right.
+        var problem = _passwordPolicy.Check(before.Username, newPassword);
+        if (problem != null) return new PasswordChange(PasswordChangeOutcome.NotAcceptable, problem);
+        if (newPassword == currentPassword) return new PasswordChange(PasswordChangeOutcome.SamePassword);
+
+        // Nobody can have a password over the limit, so a longer one is not worth hashing.
+        if (currentPassword.Length > PasswordPolicy.MaxLength
+            || _passwordHasher.Verify(currentPassword, before.PasswordHash) == PasswordCheck.Failed)
+            return new PasswordChange(PasswordChangeOutcome.WrongPassword);
+
+        var session = newSession(before);
+        var after = await _accountRepository.SetPasswordAsync(
+            userId, _passwordHasher.Hash(newPassword), "password changed", expectedHash: before.PasswordHash, newSession: session);
+        return after is null
+            ? new PasswordChange(PasswordChangeOutcome.ChangedMeanwhile)
+            : new PasswordChange(PasswordChangeOutcome.Changed, State: after, Session: session);
+    }
+
+    public async Task<bool> SetPasswordAsync(Account account, string newPassword)
+    {
+        EnsureAcceptable(account.Username, newPassword);
+        return await _accountRepository.SetPasswordAsync(
+            account.Guid, _passwordHasher.Hash(newPassword), "password set by an administrator") != null;
     }
 
     public async Task<bool> DeleteAccountAsync(string username)
@@ -117,9 +163,9 @@ public class AccountService : IAccountService
         return await _accountRepository.ListAsync(limit, offset);
     }
 
-    private static void EnsureAcceptable(string password)
+    private void EnsureAcceptable(string username, string password)
     {
-        var problem = PasswordPolicy.Check(password);
+        var problem = _passwordPolicy.Check(username, password);
         if (problem != null) throw new ValidationException(problem);
     }
 
@@ -150,16 +196,20 @@ public class AccountService : IAccountService
     /// Replaces a hash made with older or weaker settings. The sign-in has already succeeded,
     /// so a failure here is logged and the old hash is simply tried again next time.
     /// </summary>
-    private async Task UpgradeHashAsync(Guid id, string password)
+    /// <returns>The hash the account has now, or null when it was no longer <paramref name="oldHash"/>.</returns>
+    private async Task<string?> UpgradeHashAsync(Guid id, string oldHash, string password)
     {
         try
         {
-            await _accountRepository.UpdatePasswordHashAsync(id, _passwordHasher.Hash(password));
+            var newHash = _passwordHasher.Hash(password);
+            if (!await _accountRepository.UpdatePasswordHashAsync(id, oldHash, newHash)) return null;
             Logger.Information("Upgraded the password hash of account {AccountId}.", id);
+            return newHash;
         }
         catch (Exception ex)
         {
             Logger.Warning(ex, "Could not upgrade the password hash of account {AccountId}.", id);
+            return oldHash;
         }
     }
 }
