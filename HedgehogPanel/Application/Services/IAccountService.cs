@@ -1,9 +1,40 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
 
 namespace HedgehogPanel.Application.Services;
+
+/// <summary>
+/// An account whose password was right, and the stored hash it was checked against. A session is
+/// started only while the account still has that hash.
+/// </summary>
+public sealed record AuthenticatedAccount(Account Account, string PasswordHash);
+
+/// <summary>What came of a user changing their own password.</summary>
+public enum PasswordChangeOutcome
+{
+    Changed,
+
+    /// <summary>The new password breaks a rule; the current one was not checked.</summary>
+    NotAcceptable,
+
+    /// <summary>The new password is the one given as the current one, which was not checked.</summary>
+    SamePassword,
+
+    WrongPassword,
+
+    /// <summary>The account was deleted, or its password changed, after the current one was checked.</summary>
+    ChangedMeanwhile
+}
+
+/// <param name="Outcome">What came of it.</param>
+/// <param name="Problem">Why the new password is not acceptable.</param>
+/// <param name="State">What sessions of the account depend on after the change.</param>
+/// <param name="Session">The session started in place of all the others.</param>
+public sealed record PasswordChange(
+    PasswordChangeOutcome Outcome, string? Problem = null, AccountSessionState? State = null, NewUserSession? Session = null);
 
 public interface IAccountService
 {
@@ -13,9 +44,9 @@ public interface IAccountService
     /// <param name="username">The username of the account to authenticate.</param>
     /// <param name="password">The password of the account to authenticate.</param>
     /// <returns>
-    /// The authenticated <see cref="Account"/> if the credentials are valid; otherwise, <c>null</c>.
+    /// The account and the hash its password matched if the credentials are valid; otherwise, <c>null</c>.
     /// </returns>
-    Task<Account?> AuthenticateAsync(string username, string password);
+    Task<AuthenticatedAccount?> AuthenticateAsync(string username, string password);
 
     /// <summary>
     /// Retrieves an account by its username asynchronously.
@@ -60,6 +91,25 @@ public interface IAccountService
     /// <returns>
     /// A task representing the asynchronous operation. The task result contains a value indicating whether the update
     Task<bool> UpdateAccountAsync(Account account, string? newPassword = null);
+
+    /// <summary>
+    /// Changes the password of a user who knows the current one. Every session of the account ends
+    /// and one new session starts in the same step, for the browser the change was made in.
+    /// </summary>
+    /// <param name="userId">The unique identifier of the account.</param>
+    /// <param name="currentPassword">The password the account has now.</param>
+    /// <param name="newPassword">The password it gets.</param>
+    /// <param name="newSession">Makes the new session; called once the current password was right.</param>
+    Task<PasswordChange> ChangePasswordAsync(
+        Guid userId, string currentPassword, string newPassword, Func<AccountSessionState, NewUserSession> newSession);
+
+    /// <summary>
+    /// Gives an account another password without asking for the current one, also a locked account,
+    /// and ends every session it has. For administrators.
+    /// </summary>
+    /// <returns><c>false</c> if the account no longer exists.</returns>
+    /// <exception cref="HedgehogPanel.Application.Exceptions.ValidationException">The password breaks a rule.</exception>
+    Task<bool> SetPasswordAsync(Account account, string newPassword);
 
     /// <summary>
     /// Deletes an account associated with the specified username asynchronously.
