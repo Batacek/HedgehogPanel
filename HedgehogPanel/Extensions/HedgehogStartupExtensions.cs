@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using Serilog;
 using HedgehogPanel.API;
+using HedgehogPanel.API.Auth;
 using HedgehogPanel.API.Nodes;
 using HedgehogPanel.API.Setup;
 using HedgehogPanel.Application.Repositories;
@@ -168,6 +169,8 @@ public static class HedgehogStartupExtensions
         builder.Services.AddSingleton<PasswordPepper>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<PasswordPepper>());
         builder.Services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
+        builder.Services.AddSingleton<PasswordPolicy>();
+        builder.Services.AddSingleton<PasswordChangeLimiter>();
 
         // Demo or production, and the first-run setup. The initializer runs after the pepper, so
         // the default accounts are hashed with the right settings, and before the first request.
@@ -244,6 +247,20 @@ public static class HedgehogStartupExtensions
             {
                 var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
                 return RateLimitPartition.GetSlidingWindowLimiter($"login:{ip}", _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(5),
+                    SegmentsPerWindow = 5,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                });
+            });
+
+            // Changing one's own password: the same as for signing in, but counted apart from it.
+            options.AddPolicy(AccountEndpoints.RateLimitPolicy, httpContext =>
+            {
+                var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
+                return RateLimitPartition.GetSlidingWindowLimiter($"password:{ip}", _ => new SlidingWindowRateLimiterOptions
                 {
                     PermitLimit = 10,
                     Window = TimeSpan.FromMinutes(5),
