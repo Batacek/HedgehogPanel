@@ -82,6 +82,34 @@ public static class PanelSettingsEndpoints
             return Results.Ok(await SessionsViewAsync(settings, exceptions));
         });
 
+        group.MapGet("/passwords", (IPanelSettings settings) => Results.Ok(PasswordsView(settings)));
+
+        group.MapPut("/passwords", async (HttpContext ctx, PasswordSettingsRequest? request, IPanelSettings settings) =>
+        {
+            // Going back to the configured minimum is asked for in words, so a body without a number does not do it.
+            if (request is null || request.MinLength.HasValue == (request.UseDefault == true))
+                return Results.BadRequest(new { error = "Either minLength or \"useDefault\": true is required." });
+
+            var before = settings.PasswordMinLength;
+            var wasSet = settings.PasswordMinLengthIsSet;
+            try
+            {
+                await settings.SetPasswordMinLengthAsync(request.MinLength, Actor(ctx));
+            }
+            catch (ValidationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+
+            var after = settings.PasswordMinLength;
+            if (before != after || wasSet != request.MinLength.HasValue)
+            {
+                Logger.Warning("The minimum password length was changed from {Before} to {After} characters.", before, after);
+                await AuditAsync(ctx, "Security.PasswordSettingsUpdated", new { from = before, to = after, isDefault = !request.MinLength.HasValue });
+            }
+            return Results.Ok(PasswordsView(settings));
+        });
+
         // Users and groups that may not stay signed in, whatever the setting for everyone says.
         group.MapPut("/sessions/users/{username}", async (HttpContext ctx, string username, StaySignedInRequest? request,
             IStaySignedInRepository exceptions) =>
@@ -133,6 +161,17 @@ public static class PanelSettingsEndpoints
         maxRetentionDays = PanelSettings.MaxAuditRetentionDays
     };
 
+    private static object PasswordsView(IPanelSettings settings) => new
+    {
+        minLength = settings.PasswordMinLength,
+        isDefault = !settings.PasswordMinLengthIsSet,
+        defaultMinLength = settings.DefaultPasswordMinLength,
+        lowestMinLength = PanelSettings.LowestPasswordMinLength,
+        highestMinLength = PanelSettings.HighestPasswordMinLength,
+        // Below this the panel warns.
+        shortMinLength = PanelSettings.ShortPasswordMinLength
+    };
+
     private static Guid? Actor(HttpContext ctx) =>
         Guid.TryParse(ctx.User?.FindFirst("guid")?.Value, out var id) ? id : null;
 
@@ -143,5 +182,6 @@ public static class PanelSettingsEndpoints
 
     public record AuditSettingsRequest(int? RetentionDays);
     public record SessionSettingsRequest(int? LifetimeHours, bool? StaySignedInAllowed);
+    public record PasswordSettingsRequest(int? MinLength, bool? UseDefault);
     public record StaySignedInRequest(bool? Allowed);
 }
