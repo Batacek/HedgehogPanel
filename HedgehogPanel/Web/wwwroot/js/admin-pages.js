@@ -153,6 +153,7 @@ const AdminUsersPage = () => {
     className: "input",
     name: "email",
     type: "email",
+    maxLength: 254,
     required: true,
     placeholder: "j@example.com"
   }))), /*#__PURE__*/React.createElement("div", {
@@ -168,17 +169,20 @@ const AdminUsersPage = () => {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.first")), /*#__PURE__*/React.createElement("input", {
     className: "input",
-    name: "firstName"
+    name: "firstName",
+    maxLength: 100
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.middle")), /*#__PURE__*/React.createElement("input", {
     className: "input",
-    name: "middleName"
+    name: "middleName",
+    maxLength: 100
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.last")), /*#__PURE__*/React.createElement("input", {
     className: "input",
-    name: "lastName"
+    name: "lastName",
+    maxLength: 100
   }))), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.group")), /*#__PURE__*/React.createElement("select", {
@@ -459,6 +463,7 @@ const AdminGroupsPage = () => {
   }, h("label", null, t("common.name")), h("input", {
     className: "input",
     name: "name",
+    maxLength: 64,
     required: true,
     placeholder: "developers"
   })), h("div", {
@@ -469,7 +474,8 @@ const AdminGroupsPage = () => {
     }
   }, h("label", null, t("common.description")), h("input", {
     className: "input",
-    name: "description"
+    name: "description",
+    maxLength: 500
   })), h("button", {
     className: "btn primary",
     type: "submit",
