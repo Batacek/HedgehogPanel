@@ -74,7 +74,8 @@ public sealed class PanelModeInitializer : IHostedService
             var (id, hash) = stored.Value;
             if (_hasher.Verify(account.Password, hash) == PasswordCheck.Failed) continue;
 
-            await _accounts.UpdatePasswordHashAsync(id, DefaultAccounts.LockedForDefaultPassword);
+            // Not when the password was changed since it was read, by another panel on the same database.
+            if (await _accounts.SetPasswordAsync(id, DefaultAccounts.LockedForDefaultPassword, "account locked", expectedHash: hash) is null) continue;
             Logger.Warning("Locked the account {Username}: it still used its public default password, which is not " +
                            "allowed in production. Its data stays; an administrator can set it a new password.",
                 account.Username);
@@ -144,7 +145,7 @@ public sealed class PanelModeInitializer : IHostedService
         var (existingId, hash) = stored.Value;
         if (hash.StartsWith(DefaultAccounts.LockedHashPrefix, StringComparison.Ordinal))
         {
-            await _accounts.UpdatePasswordHashAsync(existingId, _hasher.Hash(account.Password));
+            await _accounts.UpdatePasswordHashAsync(existingId, hash, _hasher.Hash(account.Password));
             Logger.Information("Unlocked the demo account {Username} with its default password.", account.Username);
         }
         else if (_hasher.Verify(account.Password, hash) == PasswordCheck.Failed)
