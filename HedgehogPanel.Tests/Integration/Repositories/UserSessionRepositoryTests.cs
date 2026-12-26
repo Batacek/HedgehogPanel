@@ -32,9 +32,13 @@ public class UserSessionRepositoryTests
     private async Task<Guid> StartAsync(Guid user, DateTimeOffset? started = null, string? userAgent = null)
     {
         var id = Guid.NewGuid();
-        await _sessions.StartAsync(new NewUserSession(id, user, started ?? T0, Persistent: true, "203.0.113.9", userAgent));
+        Assert.True(await _sessions.StartAsync(new NewUserSession(id, user, started ?? T0, Persistent: true, "203.0.113.9", userAgent), await StateAsync(user)));
         return id;
     }
+
+    private async Task<AccountSessionState> StateAsync(Guid user) => (await _accounts.GetSessionStateAsync(user))!;
+
+    private static NewUserSession NewSession(Guid user, Guid? id = null) => new(id ?? Guid.NewGuid(), user, T0, false, "203.0.113.9", null);
 
     private async Task<StoredSession?> FindAsync(Guid user, Guid? session) => (await _accounts.GetSessionStateAsync(user, session))!.Session;
 
@@ -78,16 +82,117 @@ public class UserSessionRepositoryTests
         var user = await UserAsync("us_replace");
         var old = await StartAsync(user);
 
-        // An account that is gone by now: the new session cannot be stored, so the old one goes on.
-        await Assert.ThrowsAnyAsync<DatabaseException>(() => _sessions.StartAsync(
-            new NewUserSession(Guid.NewGuid(), Guid.NewGuid(), T0, false, "203.0.113.9", null), replaces: old));
+        // An account that is gone by now, and a session that cannot be stored: the old one goes on.
+        var gone = Guid.NewGuid();
+        Assert.False(await _sessions.StartAsync(NewSession(gone), new AccountSessionState(gone, "gone", "hh1$x", false), replaces: old));
+        await Assert.ThrowsAnyAsync<DatabaseException>(async () => await _sessions.StartAsync(NewSession(user, id: old), await StateAsync(user), replaces: old));
         Assert.False((await FindAsync(user, old))!.Revoked);
 
         var fresh = Guid.NewGuid();
-        await _sessions.StartAsync(new NewUserSession(fresh, user, T0, false, "203.0.113.9", null), replaces: old);
+        Assert.True(await _sessions.StartAsync(NewSession(user, fresh), await StateAsync(user), replaces: old));
 
         Assert.Equal(UserSessionRepository.ReplacedReason, (await FindAsync(user, old))!.RevokedReason);
         Assert.False((await FindAsync(user, fresh))!.Revoked);
+    }
+
+    [Fact]
+    public async Task ASession_IsNotStoredForAnAccountThatChangedSinceItWasChecked()
+    {
+        await _db.CleanDatabaseAsync();
+        var user = (await EndpointTestSupport.SeedAdminAsync(_db.ConnectionString, "us_changed")).Guid;
+        var now = await StateAsync(user);
+
+        foreach (var checkedState in new[] { now with { PasswordHash = "hh1$the-old-password" }, now with { IsAdmin = false }, now with { Username = "before" } })
+            Assert.False(await _sessions.StartAsync(NewSession(user), checkedState));
+
+        Assert.Equal(0L, await ScalarAsync("SELECT count(*) FROM user_sessions"));
+        Assert.True(await _sessions.StartAsync(NewSession(user), now));
+    }
+
+    [Fact]
+    public async Task ASetPassword_EndsEverySessionOfItsAccount_AndMayStartOne_OrNothingHappens()
+    {
+        await _db.CleanDatabaseAsync();
+        var user = await UserAsync("us_password");
+        var other = await UserAsync("us_password_other");
+        var first = await StartAsync(user);
+        var signedOut = await StartAsync(user);
+        await _sessions.RevokeAsync(signedOut, user, "logout", T0);
+        var neighbour = await StartAsync(other);
+        var before = await StateAsync(user);
+
+        // Another hash than expected, an account that is gone, and a new session that cannot be stored.
+        Assert.Null(await _accounts.SetPasswordAsync(user, "hh1$new", "password changed", expectedHash: "hh1$not-this"));
+        Assert.Null(await _accounts.SetPasswordAsync(Guid.NewGuid(), "hh1$new", "password changed"));
+        await Assert.ThrowsAnyAsync<DatabaseException>(() => _accounts.SetPasswordAsync(user, "hh1$new", "password changed", newSession: NewSession(user, id: first)));
+        Assert.Equal(before, await StateAsync(user));
+        Assert.False((await FindAsync(user, first))!.Revoked);
+
+        var fresh = NewSession(user);
+        var after = await _accounts.SetPasswordAsync(user, "hh1$new", "password changed", before.PasswordHash, fresh);
+
+        Assert.Equal(before with { PasswordHash = "hh1$new" }, after);
+        Assert.Equal("password changed", (await FindAsync(user, first))!.RevokedReason);
+        Assert.Equal("logout", (await FindAsync(user, signedOut))!.RevokedReason);
+        Assert.False((await FindAsync(user, fresh.Id))!.Revoked);
+        Assert.False((await FindAsync(other, neighbour))!.Revoked);
+    }
+
+    // The next three hold a transaction open by hand, so what runs meanwhile is certain to meet it.
+
+    [Theory]
+    [InlineData("UPDATE users SET password_hash = 'hh1$new' WHERE uuid = @user")]
+    // As a change of the membership locks the account's row, though it does not change it.
+    [InlineData("SELECT 1 FROM users WHERE uuid = @user FOR NO KEY UPDATE; DELETE FROM user_groups WHERE user_uuid = @user")]
+    public async Task ASessionStoredWhileItsAccountIsChanged_WaitsForTheChange_AndIsRefused(string change)
+    {
+        await _db.CleanDatabaseAsync();
+        var user = (await EndpointTestSupport.SeedAdminAsync(_db.ConnectionString, "us_race")).Guid;
+        var checkedState = await StateAsync(user);
+        await using var conn = new NpgsqlConnection(_db.ConnectionString);
+        await conn.OpenAsync();
+        await using var transaction = await conn.BeginTransactionAsync();
+        await ExecuteAsync(conn, change, user);
+
+        var signIn = _sessions.StartAsync(NewSession(user), checkedState);
+        await AssertWaitsAsync(signIn);
+        await transaction.CommitAsync();
+
+        Assert.False(await signIn);
+        Assert.Equal(0L, await ScalarAsync("SELECT count(*) FROM user_sessions"));
+    }
+
+    [Fact]
+    public async Task APasswordSetWhileASessionIsBeingStored_WaitsForIt_AndEndsItToo()
+    {
+        await _db.CleanDatabaseAsync();
+        var user = await UserAsync("us_race_store");
+        await using var conn = new NpgsqlConnection(_db.ConnectionString);
+        await conn.OpenAsync();
+        await using var transaction = await conn.BeginTransactionAsync();
+        // As far as StartAsync gets before it commits.
+        await ExecuteAsync(conn, "SELECT 1 FROM users WHERE uuid = @user FOR SHARE; " +
+            "INSERT INTO user_sessions (uuid, user_uuid, started_at, last_seen_at, persistent, ip_address) VALUES (gen_random_uuid(), @user, now(), now(), false, '203.0.113.9')", user);
+
+        var set = _accounts.SetPasswordAsync(user, "hh1$new", "password changed");
+        await AssertWaitsAsync(set);
+        await transaction.CommitAsync();
+
+        Assert.NotNull(await set);
+        Assert.Equal("password changed", await ScalarAsync("SELECT revoked_reason FROM user_sessions"));
+    }
+
+    private static async Task AssertWaitsAsync(Task task)
+    {
+        await Task.WhenAny(task, Task.Delay(500));
+        Assert.False(task.IsCompleted, "It did not wait for the open transaction.");
+    }
+
+    private static async Task ExecuteAsync(NpgsqlConnection conn, string sql, Guid user)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("user", user);
+        await cmd.ExecuteNonQueryAsync();
     }
 
     [Fact]
