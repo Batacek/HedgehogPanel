@@ -96,7 +96,7 @@ public class AccountRepositoryTests
         await _repository.CreateAsync(account, "$2a$06$old");
 
         // Act
-        var updated = await _repository.UpdatePasswordHashAsync(account.Guid, "hh1$new");
+        var updated = await _repository.UpdatePasswordHashAsync(account.Guid, "$2a$06$old", "hh1$new");
 
         // Assert
         Assert.True(updated);
@@ -113,7 +113,20 @@ public class AccountRepositoryTests
         await _fixture.CleanDatabaseAsync();
 
         // Act & Assert
-        Assert.False(await _repository.UpdatePasswordHashAsync(Guid.NewGuid(), "hh1$new"));
+        Assert.False(await _repository.UpdatePasswordHashAsync(Guid.NewGuid(), "$2a$06$old", "hh1$new"));
+    }
+
+    [Fact]
+    public async Task UpdatePasswordHashAsync_WhenTheHashIsAnotherByNow_ChangesNothing()
+    {
+        // Arrange: the password was changed after the hash was read.
+        await _fixture.CleanDatabaseAsync();
+        var account = TestDataBuilder.CreateTestAccount("changeduser", "changed@hedgehog.batacek.eu");
+        await _repository.CreateAsync(account, "hh1$of-the-new-password");
+
+        // Act & Assert
+        Assert.False(await _repository.UpdatePasswordHashAsync(account.Guid, "$2a$06$old", "hh1$of-the-old-password"));
+        Assert.Equal("hh1$of-the-new-password", (await _repository.GetPasswordHashAsync("changeduser"))!.Value.PasswordHash);
     }
 
     [Fact]
