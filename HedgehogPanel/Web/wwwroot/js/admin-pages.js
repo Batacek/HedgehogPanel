@@ -100,12 +100,9 @@ const AdminUsersPage = () => {
     className: "mono"
   }, fmtAbs(u.createdAt)), /*#__PURE__*/React.createElement("td", {
     className: "actions"
-  }, /*#__PURE__*/React.createElement("button", {
-    className: "btn ghost sm"
-  }, /*#__PURE__*/React.createElement(Icon, {
-    name: "key",
-    size: 12
-  })), /*#__PURE__*/React.createElement("button", {
+  }, /*#__PURE__*/React.createElement(SetPasswordAction, {
+    user: u
+  }), /*#__PURE__*/React.createElement("button", {
     className: "btn ghost sm"
   }, /*#__PURE__*/React.createElement(Icon, {
     name: "more",
@@ -197,6 +194,117 @@ const AdminUsersPage = () => {
     name: "plus",
     size: 14
   }), t("btn.create"))))));
+};
+
+/* The button in a user's row and its dialog: gives the account a new password, which signs the
+   user out everywhere. One's own is changed on the account page, which asks for the current one. */
+const SetPasswordAction = ({
+  user
+}) => {
+  const t = useT();
+  const h = React.createElement;
+  const [open, setOpen] = React.useState(false);
+  const [password, setPassword] = React.useState("");
+  const [repeated, setRepeated] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const [done, setDone] = React.useState(false);
+  const own = user.username === window.CURRENT_USER?.username;
+  const show = () => {
+    setPassword("");
+    setRepeated("");
+    setError(null);
+    setDone(false);
+    setOpen(true);
+  };
+  const close = () => setOpen(false);
+  const submit = async e => {
+    e.preventDefault();
+    if (busy) return;
+    const problem = newPasswordProblem(t, password, repeated);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await window.__hh_api(`/api/admin/users/${encodeURIComponent(user.username)}/password`, {
+      method: "PUT",
+      body: JSON.stringify({
+        newPassword: password
+      })
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (!res || !res.ok) {
+      setError(data.error || t("admin.users.setpw.failed"));
+      return;
+    }
+    setPassword("");
+    setRepeated("");
+    setDone(true);
+  };
+  const field = (id, label, value, onChange, first) => h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: id
+  }, label), h("input", {
+    className: "input",
+    id,
+    type: "password",
+    // Not "current-password": the browser would fill in the administrator's own.
+    autoComplete: "new-password",
+    autoFocus: first,
+    required: true,
+    value,
+    onChange: e => onChange(e.target.value)
+  }));
+  return h(React.Fragment, null, h("button", {
+    className: "btn ghost sm",
+    disabled: own,
+    title: t(own ? "admin.users.setpw.own" : "admin.users.setpw"),
+    "aria-label": t("admin.users.setpw") + ": " + user.username,
+    onClick: show
+  }, h(Icon, {
+    name: "key",
+    size: 12
+  })), h(Modal, {
+    open,
+    onClose: close,
+    title: t("admin.users.setpw") + ": " + user.username,
+    lede: t("admin.users.setpw.lede"),
+    footer: h(React.Fragment, null, h("button", {
+      className: "btn",
+      type: "button",
+      onClick: close
+    }, t(done ? "btn.close" : "btn.cancel")), !done && h("button", {
+      className: "btn primary",
+      type: "submit",
+      form: "hh-set-password-form",
+      disabled: busy || !password || !repeated
+    }, t("admin.users.setpw")))
+  }, done ? h("div", {
+    className: "note success",
+    role: "status"
+  }, t("admin.users.setpw.done")) : h("form", {
+    id: "hh-set-password-form",
+    onSubmit: submit,
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      gap: 12
+    }
+  }, h("input", {
+    // Tells password managers whose password this is.
+    type: "text",
+    autoComplete: "username",
+    value: user.username,
+    readOnly: true,
+    hidden: true
+  }), field("set-password-new", t("acct.new_pw"), password, setPassword, true), field("set-password-repeat", t("acct.confirm_pw"), repeated, setRepeated, false), error && h("div", {
+    className: "note danger",
+    role: "alert"
+  }, error))));
 };
 
 /*  Groups  */
@@ -636,9 +744,9 @@ const AdminPermissionsPage = () => {
    usernames come from clients as they were — so it is only ever rendered as text. */
 const AUDIT_CATEGORIES = {
   all: null,
-  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.Login.RateLimited"],
+  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.Login.RateLimited"],
   security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.EventsSuppressed", "Session.Revoked"],
-  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
+  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.PasswordSet", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Security.PasswordSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
   system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
 };
 const AUDIT_DECORATION = {
@@ -650,6 +758,8 @@ const AUDIT_DECORATION = {
   "User.Created": { ico: "user", tone: "ok" },
   "User.Deleted": { ico: "trash", tone: "danger" },
   "User.Unlocked": { ico: "check", tone: "ok" },
+  "User.PasswordChanged": { ico: "key", tone: "ok" },
+  "User.PasswordSet": { ico: "key", tone: "warn" },
   "User.StaySignedInChanged": { ico: "key", tone: "default" },
   "Group.StaySignedInChanged": { ico: "users", tone: "default" },
   "Security.AccountLockout": { ico: "lock", tone: "danger" },
@@ -660,6 +770,7 @@ const AUDIT_DECORATION = {
   "Security.LockoutSettingsUpdated": { ico: "settings", tone: "default" },
   "Security.AuditRetentionUpdated": { ico: "settings", tone: "warn" },
   "Security.SessionSettingsUpdated": { ico: "settings", tone: "default" },
+  "Security.PasswordSettingsUpdated": { ico: "settings", tone: "warn" },
   "Daemon.AuthorityAdded": { ico: "shield", tone: "warn" },
   "Daemon.AuthorityRemoved": { ico: "shield", tone: "default" },
   "Node.Created": { ico: "node", tone: "ok" },
@@ -1323,7 +1434,121 @@ const AdminSettingsPage = ({
   }), t("admin.settings.saved")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     onClick: save
-  }, t("btn.save"))), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+  }, t("btn.save"))), /*#__PURE__*/React.createElement(PasswordSettingsCard, null), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+};
+
+/* The shortest password that can be set. Saved on its own, like the sessions below. */
+const PasswordSettingsCard = () => {
+  const t = useT();
+  const h = React.createElement;
+  const [settings, setSettings] = React.useState(null);
+  const [length, setLength] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState(null);
+  const apply = d => {
+    setSettings(d);
+    setLength(String(d.minLength));
+    /* The other forms of this page ask for it too. */
+    if (window.CURRENT_USER) window.CURRENT_USER.passwordMinLength = d.minLength;
+  };
+  React.useEffect(() => {
+    window.__hh_api("/api/admin/settings/passwords").then(r => r.ok ? r.json() : null).then(d => d && apply(d)).catch(() => {});
+  }, []);
+  const save = async body => {
+    if (busy) return;
+    setBusy(true);
+    setNote(null);
+    const res = await window.__hh_api("/api/admin/settings/passwords", {
+      method: "PUT",
+      body: JSON.stringify(body)
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (res && res.ok) apply(data);
+    setNote(res && res.ok ? {
+      tone: "success",
+      text: t("admin.settings.saved")
+    } : {
+      tone: "danger",
+      text: data.error || t("admin.settings.save_failed")
+    });
+  };
+  const wanted = parseInt(length, 10);
+  const submit = e => {
+    e.preventDefault();
+    save({
+      minLength: Number.isFinite(wanted) ? wanted : null
+    });
+  };
+  return settings && h("div", {
+    className: "card",
+    style: {
+      marginTop: 16
+    }
+  }, h("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("admin.passwords.title")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.passwords.h")), note && h("div", {
+    className: "note " + note.tone,
+    role: note.tone === "danger" ? "alert" : "status",
+    style: {
+      marginBottom: 12
+    }
+  }, note.text), h("form", {
+    onSubmit: submit
+  }, h("div", {
+    className: "form-grid",
+    style: {
+      marginTop: 12
+    }
+  }, h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "password-min-length"
+  }, t("admin.passwords.min")), h("input", {
+    className: "input",
+    id: "password-min-length",
+    type: "number",
+    min: String(settings.lowestMinLength),
+    max: String(settings.highestMinLength),
+    required: true,
+    value: length,
+    onChange: e => setLength(e.target.value)
+  }), h("span", {
+    className: "help"
+  }, t("admin.passwords.min.h").replace("{min}", settings.lowestMinLength).replace("{max}", settings.highestMinLength).replace("{default}", settings.defaultMinLength)))), wanted < settings.shortMinLength && h("div", {
+    className: "note warn",
+    role: "status",
+    style: {
+      marginTop: 12
+    }
+  }, t("admin.passwords.short").replace("{short}", settings.shortMinLength)), h("div", {
+    style: {
+      display: "flex",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 12
+    }
+  }, !settings.isDefault && h("button", {
+    className: "btn",
+    type: "button",
+    disabled: busy,
+    onClick: () => save({
+      useDefault: true
+    })
+  }, t("admin.passwords.reset").replace("{default}", settings.defaultMinLength)), h("button", {
+    className: "btn primary",
+    type: "submit",
+    disabled: busy
+  }, t("btn.save")))));
 };
 
 /* Sessions: how long they last, whether users may stay signed in, and who may not.
