@@ -42,4 +42,17 @@ public class PanelSettingsRepositoryTests
         await using var cmd = new NpgsqlCommand("SELECT updated_by IS NULL FROM panel_settings WHERE key = 'audit.retention_days'", conn);
         Assert.True((bool)(await cmd.ExecuteScalarAsync())!);
     }
+
+    [Fact]
+    public async Task ARemovedSetting_IsGone_AndNoOther()
+    {
+        await _db.CleanDatabaseAsync();
+        await _repository.SetAsync("passwords.min_length", "10", null);
+        await _repository.SetAsync("other.setting", "stays", null);
+
+        await _repository.RemoveAsync("passwords.min_length");
+        await _repository.RemoveAsync("never.stored");
+
+        Assert.Equal("stays", Assert.Single(await _repository.LoadAllAsync()).Value);
+    }
 }
