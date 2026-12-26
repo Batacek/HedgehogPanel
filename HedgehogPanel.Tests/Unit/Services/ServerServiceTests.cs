@@ -3,6 +3,7 @@ using Moq;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
@@ -95,6 +96,46 @@ public class ServerServiceTests
         var exception = await Assert.ThrowsAsync<Exception>(() => 
             _service.CreateServerAsync("server", "host.hedgehog.batacek.eu", 22));
         Assert.Equal("Failed to create server", exception.Message);
+    }
+
+    [Fact]
+    public async Task CreateServerAsync_StoresTheDescription()
+    {
+        _mockRepo.Setup(r => r.CreateAsync(It.IsAny<Server>())).ReturnsAsync(true);
+
+        var result = await _service.CreateServerAsync(" web ", "", 22, " first line\nsecond line ");
+
+        Assert.Equal("web", result.Name);
+        Assert.Equal("first line\nsecond line", result.Description);
+        _mockRepo.Verify(r => r.CreateAsync(result), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("we\u001bb", null)]
+    [InlineData("web", "a\u202eb")]
+    public async Task CreateServerAsync_WithUnacceptableText_StoresNothing(string name, string? description)
+    {
+        await Assert.ThrowsAsync<ValidationException>(() => _service.CreateServerAsync(name, "", 22, description));
+        _mockRepo.Verify(r => r.CreateAsync(It.IsAny<Server>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateServerAsync_ChecksOnlyTheTextThatChanges()
+    {
+        // Stored before the rules for names and descriptions.
+        var id = Guid.NewGuid();
+        var oldName = new string('n', TextPolicy.MaxServerNameLength + 1);
+        _mockRepo.Setup(r => r.GetByGuidAsync(id)).ReturnsAsync(new Server(id, oldName, "old.hedgehog.batacek.eu", 22, description: "a\0b"));
+        _mockRepo.Setup(r => r.UpdateAsync(It.IsAny<Server>())).ReturnsAsync(true);
+
+        Assert.True(await _service.UpdateServerAsync(new Server(id, oldName, "new.hedgehog.batacek.eu", 22, description: "a\0b")));
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            _service.UpdateServerAsync(new Server(id, oldName + "n", "old.hedgehog.batacek.eu", 22, description: "a\0b")));
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            _service.UpdateServerAsync(new Server(id, oldName, "old.hedgehog.batacek.eu", 22, description: "c\0d")));
+        _mockRepo.Verify(r => r.UpdateAsync(It.IsAny<Server>()), Times.Once);
     }
 
     [Fact]
