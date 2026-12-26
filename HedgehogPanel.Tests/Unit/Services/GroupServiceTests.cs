@@ -2,6 +2,7 @@ using Xunit;
 using Moq;
 using System;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Domain.Entities;
@@ -124,5 +125,15 @@ public class GroupServiceTests
         Assert.Equal("staff", result.Name);
         Assert.Equal("Staff members", result.Description);
         _groups.Verify(r => r.CreateAsync(It.Is<Group>(g => g.Name == "staff" && g.Description == "Staff members")), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("\u200b", null)]
+    [InlineData("sta\nff", null)]
+    [InlineData("staff", "nul\0")]
+    public async Task CreateGroupAsync_WithUnacceptableText_StoresNothing(string name, string? description)
+    {
+        await Assert.ThrowsAsync<ValidationException>(() => _service.CreateGroupAsync(name, description));
+        _groups.Verify(r => r.CreateAsync(It.IsAny<Group>()), Times.Never);
     }
 }
