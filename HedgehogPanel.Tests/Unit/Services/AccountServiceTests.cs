@@ -23,7 +23,10 @@ public class AccountServiceTests
         _mockRepo = new Mock<IAccountRepository>();
         _hasher = new Mock<IPasswordHasher>();
         _hasher.Setup(h => h.Hash(It.IsAny<string>())).Returns<string>(p => "hashed:" + p);
-        _service = new AccountService(_mockRepo.Object, _hasher.Object, _localIds.Object);
+        var settings = new Mock<IPanelSettings>();
+        settings.SetupGet(s => s.PasswordMinLength).Returns(8);
+        _service = new AccountService(_mockRepo.Object, _hasher.Object,
+            new PasswordPolicy(settings.Object, Mock.Of<IPanelModeProvider>(m => m.Mode == PanelMode.Production)), _localIds.Object);
     }
 
     [Fact]
@@ -140,8 +143,9 @@ public class AccountServiceTests
 
         // Assert
         Assert.NotNull(result);
-        Assert.Equal(expectedAccount.Guid, result.Guid);
-        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+        Assert.Equal(expectedAccount.Guid, result.Account.Guid);
+        Assert.Equal("stored", result.PasswordHash);
+        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -152,13 +156,38 @@ public class AccountServiceTests
         _mockRepo.Setup(r => r.GetPasswordHashAsync("olduser")).ReturnsAsync((account.Guid, "$2a$06$old"));
         _mockRepo.Setup(r => r.GetByGuidAsync(account.Guid)).ReturnsAsync(account);
         _hasher.Setup(h => h.Verify("oldpass", "$2a$06$old")).Returns(PasswordCheck.SucceededNeedsRehash);
+        _mockRepo.Setup(r => r.UpdatePasswordHashAsync(account.Guid, "$2a$06$old", "hashed:oldpass")).ReturnsAsync(true);
+
+        // Act
+        var result = await _service.AuthenticateAsync("olduser", "oldpass");
+
+        // Assert: from now on the account has the new hash, which the session is tied to.
+        Assert.NotNull(result);
+        Assert.Equal("hashed:oldpass", result.PasswordHash);
+        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(account.Guid, "$2a$06$old", "hashed:oldpass"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(PasswordCheck.Succeeded)] // another sign-in upgraded the hash of the same password
+    [InlineData(PasswordCheck.Failed)]    // the password was changed
+    public async Task AuthenticateAsync_WhenTheOutdatedHashWasReplacedMeanwhile_ChecksThePasswordAgain(PasswordCheck second)
+    {
+        // Arrange
+        var account = new Account(Guid.NewGuid(), "olduser", "old@hedgehog.batacek.eu", true, null);
+        _mockRepo.SetupSequence(r => r.GetPasswordHashAsync("olduser"))
+            .ReturnsAsync((account.Guid, "$2a$06$old"))
+            .ReturnsAsync((account.Guid, "stored by now"));
+        _mockRepo.Setup(r => r.GetByGuidAsync(account.Guid)).ReturnsAsync(account);
+        _hasher.Setup(h => h.Verify("oldpass", "$2a$06$old")).Returns(PasswordCheck.SucceededNeedsRehash);
+        _hasher.Setup(h => h.Verify("oldpass", "stored by now")).Returns(second);
+        _mockRepo.Setup(r => r.UpdatePasswordHashAsync(account.Guid, "$2a$06$old", It.IsAny<string>())).ReturnsAsync(false);
 
         // Act
         var result = await _service.AuthenticateAsync("olduser", "oldpass");
 
         // Assert
-        Assert.NotNull(result);
-        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(account.Guid, "hashed:oldpass"), Times.Once);
+        Assert.Equal(second == PasswordCheck.Failed ? null : "stored by now", result?.PasswordHash);
+        _mockRepo.Verify(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -168,7 +197,7 @@ public class AccountServiceTests
         var account = new Account(Guid.NewGuid(), "olduser", "old@hedgehog.batacek.eu", true, null);
         _mockRepo.Setup(r => r.GetPasswordHashAsync("olduser")).ReturnsAsync((account.Guid, "$2a$06$old"));
         _mockRepo.Setup(r => r.GetByGuidAsync(account.Guid)).ReturnsAsync(account);
-        _mockRepo.Setup(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>()))
+        _mockRepo.Setup(r => r.UpdatePasswordHashAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>()))
             .ThrowsAsync(new InvalidOperationException("database went away"));
         _hasher.Setup(h => h.Verify("oldpass", "$2a$06$old")).Returns(PasswordCheck.SucceededNeedsRehash);
 
@@ -177,8 +206,77 @@ public class AccountServiceTests
 
         // Assert
         Assert.NotNull(result);
-        Assert.Equal(account.Guid, result.Guid);
+        Assert.Equal(account.Guid, result.Account.Guid);
+        Assert.Equal("$2a$06$old", result.PasswordHash);
     }
+
+    private static NewUserSession SessionFor(AccountSessionState account) =>
+        new(Guid.NewGuid(), account.Id, DateTimeOffset.UnixEpoch, true, "203.0.113.9", null);
+
+    [Fact]
+    public async Task ChangePasswordAsync_ReplacesTheHashItChecked_AndStartsTheNewSession()
+    {
+        var before = new AccountSessionState(Guid.NewGuid(), "user", "stored", false);
+        var after = before with { PasswordHash = "hashed:brand-new-password" };
+        _mockRepo.Setup(r => r.GetSessionStateAsync(before.Id, null)).ReturnsAsync(before);
+        _hasher.Setup(h => h.Verify("current-password", "stored")).Returns(PasswordCheck.Succeeded);
+        NewUserSession? session = null;
+        _mockRepo.Setup(r => r.SetPasswordAsync(before.Id, after.PasswordHash, "password changed", "stored", It.IsAny<NewUserSession>())).ReturnsAsync(after);
+
+        var change = await _service.ChangePasswordAsync(before.Id, "current-password", "brand-new-password", state => session = SessionFor(state));
+
+        Assert.Equal(new PasswordChange(PasswordChangeOutcome.Changed, State: after, Session: session), change);
+        _mockRepo.Verify(r => r.SetPasswordAsync(before.Id, after.PasswordHash, "password changed", "stored", session), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("current-password", "short", PasswordChangeOutcome.NotAcceptable)]
+    [InlineData("current-password", "current-password", PasswordChangeOutcome.SamePassword)]
+    [InlineData("wrong-password", "wrong-password", PasswordChangeOutcome.SamePassword)]
+    public async Task ChangePasswordAsync_RefusesTheNewPassword_WithoutTellingWhetherTheCurrentOneIsRight(
+        string current, string wanted, PasswordChangeOutcome expected)
+    {
+        var state = new AccountSessionState(Guid.NewGuid(), "user", "stored", false);
+        _mockRepo.Setup(r => r.GetSessionStateAsync(state.Id, null)).ReturnsAsync(state);
+
+        var change = await _service.ChangePasswordAsync(state.Id, current, wanted, SessionFor);
+
+        Assert.Equal(expected, change.Outcome);
+        _hasher.Verify(h => h.Verify(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        AssertNoPasswordSet();
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_WithAWrongCurrentPassword_ChangesNothing()
+    {
+        var state = new AccountSessionState(Guid.NewGuid(), "user", "stored", false);
+        _mockRepo.Setup(r => r.GetSessionStateAsync(state.Id, null)).ReturnsAsync(state);
+        _hasher.Setup(h => h.Verify("wrong-password", "stored")).Returns(PasswordCheck.Failed);
+
+        var wrong = await _service.ChangePasswordAsync(state.Id, "wrong-password", "brand-new-password", SessionFor);
+        var overTheLimit = await _service.ChangePasswordAsync(state.Id, new string('x', 257), "brand-new-password", SessionFor);
+
+        Assert.Equal(PasswordChangeOutcome.WrongPassword, wrong.Outcome);
+        Assert.Equal(PasswordChangeOutcome.WrongPassword, overTheLimit.Outcome);
+        _hasher.Verify(h => h.Verify(It.Is<string>(p => p.Length > 256), It.IsAny<string>()), Times.Never);
+        AssertNoPasswordSet();
+    }
+
+    [Fact]
+    public async Task SetPasswordAsync_TakesALockedAccountToo_ButNoPasswordThatBreaksARule()
+    {
+        var account = new Account(Guid.NewGuid(), "user", "mail", true, null);
+        _mockRepo.Setup(r => r.SetPasswordAsync(account.Guid, "hashed:brand-new-password", It.IsAny<string>(), null, null))
+            .ReturnsAsync(new AccountSessionState(account.Guid, "user", "hashed:brand-new-password", false));
+
+        Assert.True(await _service.SetPasswordAsync(account, "brand-new-password"));
+        await Assert.ThrowsAsync<ValidationException>(() => _service.SetPasswordAsync(account, "short"));
+        // Gone by now.
+        Assert.False(await _service.SetPasswordAsync(new Account(Guid.NewGuid(), "gone", "mail", true, null), "brand-new-password"));
+    }
+
+    private void AssertNoPasswordSet() => _mockRepo.Verify(r => r.SetPasswordAsync(
+        It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<NewUserSession?>()), Times.Never);
 
     [Fact]
     public async Task UpdateAccountAsync_WithNewPassword_StoresItsHash()
