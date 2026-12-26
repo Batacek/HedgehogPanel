@@ -194,15 +194,41 @@ public class AccountRepository : IAccountRepository
         return (reader.GetGuid(0), reader.GetString(1));
     }
 
-    public async Task<bool> UpdatePasswordHashAsync(Guid id, string passwordHash)
+    public async Task<bool> UpdatePasswordHashAsync(Guid id, string expectedHash, string passwordHash)
     {
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        const string sql = "UPDATE users SET password_hash = @p WHERE uuid = @id";
-        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        return await StorePasswordHashAsync(npgsqlConn, null, id, passwordHash, expectedHash);
+    }
+
+    public async Task<AccountSessionState?> SetPasswordAsync(
+        Guid id, string passwordHash, string reason, string? expectedHash = null, NewUserSession? newSession = null)
+    {
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        await using var transaction = await npgsqlConn.BeginTransactionAsync();
+        // First of all, as it locks the account's row until the end: a sign-in that is storing its
+        // session has finished by the time the sessions are ended, and one that comes later no
+        // longer finds the hash it checked (see UserSessionRepository.StartAsync).
+        if (!await StorePasswordHashAsync(npgsqlConn, transaction, id, passwordHash, expectedHash)) return null;
+
+        await UserSessionRepository.EndAllAsync(npgsqlConn, transaction, id, reason);
+        if (newSession != null) await UserSessionRepository.InsertAsync(npgsqlConn, transaction, newSession);
+        var state = await ReadSessionStateAsync(npgsqlConn, transaction, id);
+        await transaction.CommitAsync();
+        return state;
+    }
+
+    private static async Task<bool> StorePasswordHashAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, string passwordHash, string? expectedHash)
+    {
+        const string sql = "UPDATE users SET password_hash = @p WHERE uuid = @id AND (@expected IS NULL OR password_hash = @expected)";
+        await using var cmd = new NpgsqlCommand(sql, connection, transaction);
         cmd.Parameters.AddWithValue("@p", passwordHash);
         cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.Add(new NpgsqlParameter("@expected", NpgsqlDbType.Text) { Value = (object?)expectedHash ?? DBNull.Value });
         return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
     }
 
@@ -240,6 +266,13 @@ public class AccountRepository : IAccountRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
+        return await ReadSessionStateAsync(npgsqlConn, null, id, sessionId);
+    }
+
+    /// <summary>What <see cref="GetSessionStateAsync"/> reads, for others that need it within their own transaction.</summary>
+    internal static async Task<AccountSessionState?> ReadSessionStateAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, Guid? sessionId = null)
+    {
         // lower(), as Account.IsInGroup ignores case.
         const string sql = @"SELECT u.username, u.password_hash,
                                     EXISTS (SELECT 1 FROM user_groups ug
@@ -253,7 +286,7 @@ public class AccountRepository : IAccountRepository
                              FROM users u
                              LEFT JOIN user_sessions s ON s.uuid = @session AND s.user_uuid = u.uuid
                              WHERE u.uuid = @id";
-        await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+        await using var cmd = new NpgsqlCommand(sql, connection, transaction);
         cmd.Parameters.AddWithValue("@id", id);
         cmd.Parameters.Add(new NpgsqlParameter("@session", NpgsqlDbType.Uuid) { Value = (object?)sessionId ?? DBNull.Value });
         await using var reader = await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteReaderAsync());
