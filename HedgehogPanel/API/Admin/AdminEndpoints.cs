@@ -74,6 +74,12 @@ public static class AdminEndpoints
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrEmpty(req.Password))
                 return Results.BadRequest(new { error = "Missing required fields." });
             
+            // The same rules the account service enforces.
+            var textProblem = EmailPolicy.Check(req.Email.Trim())
+                              ?? TextPolicy.CheckPersonNames(TextPolicy.Normalize(req.FirstName), TextPolicy.Normalize(req.MiddleName), TextPolicy.Normalize(req.LastName));
+            if (textProblem != null)
+                return Results.BadRequest(new { error = textProblem });
+
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var userAgent = ctx.Request.Headers["User-Agent"];
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
@@ -162,14 +168,16 @@ public static class AdminEndpoints
         {
             if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
             if (string.IsNullOrWhiteSpace(req?.ClientIp)) return Results.BadRequest(new { error = "Client IP required" });
+            // Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
+            if (ClientNetwork.KeyOfTyped(req.ClientIp, config.Security.RateLimit) is not { } client)
+                return Results.BadRequest(new { error = "Client IP must be an IP address." });
             
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var userAgent = ctx.Request.Headers["User-Agent"];
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
-            // Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
-            await lockoutService.UnlockAccountAsync(username.Trim(), ClientNetwork.KeyOf(req.ClientIp, config.Security.RateLimit));
+            await lockoutService.UnlockAccountAsync(username.Trim(), client);
 
             await Logger.LogSecurityEventAsync(new SecurityEvent(
                 "User.Unlocked",
@@ -178,7 +186,7 @@ public static class AdminEndpoints
                 ip,
                 userAgent,
                 true,
-                new { username = username.Trim(), unlockedIp = req.ClientIp.Trim(), performedBy = "admin" }
+                new { username = username.Trim(), unlockedIp = client, performedBy = "admin" }
             ));
 
             return Results.Ok(new { success = true });
@@ -207,6 +215,11 @@ public static class AdminEndpoints
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Name))
                 return Results.BadRequest(new { error = "Name is required." });
+            var name = TextPolicy.Normalize(req.Name) ?? string.Empty;
+            var description = TextPolicy.Normalize(req.Description);
+            if (TextPolicy.CheckServer(name, description) is { } problem)
+                return Results.BadRequest(new { error = problem });
+
             Guid? ownerUserGuid = null;
             if (!string.IsNullOrWhiteSpace(req.OwnerUsername))
             {
@@ -216,7 +229,7 @@ public static class AdminEndpoints
             }
             // A failure goes to the global exception handler, which logs it and answers with a
             // generic message instead of the exception's own text.
-            var server = await serverService.CreateServerAsync(req.Name.Trim(), "", 22);
+            var server = await serverService.CreateServerAsync(name, "", 22, description);
             if (ownerUserGuid.HasValue)
             {
                 await serverService.AssignServerToUserAsync(server.Guid, ownerUserGuid.Value);
@@ -286,14 +299,14 @@ public static class AdminEndpoints
             if (req is null || string.IsNullOrWhiteSpace(req.Name))
                 return Results.BadRequest(new { error = "Group name is required." });
 
-            var name = req.Name.Trim();
-            if (name.Length > 64)
-                return Results.BadRequest(new { error = "Group name must not exceed 64 characters." });
+            var name = TextPolicy.Normalize(req.Name) ?? string.Empty;
+            var description = TextPolicy.Normalize(req.Description);
+            if (TextPolicy.CheckGroup(name, description) is { } problem)
+                return Results.BadRequest(new { error = problem });
 
             try
             {
-                var created = await groupService.CreateGroupAsync(name,
-                    string.IsNullOrWhiteSpace(req.Description) ? null : req.Description!.Trim());
+                var created = await groupService.CreateGroupAsync(name, description);
                 return Results.Ok(new { id = created.Guid, name = created.Name, description = created.Description });
             }
             // The service checks first; the database constraint catches two requests at once.
