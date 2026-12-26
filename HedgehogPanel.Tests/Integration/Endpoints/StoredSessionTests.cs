@@ -333,7 +333,8 @@ public class FailingDatabaseWebApplicationFactory : HedgehogWebApplicationFactor
     {
         private Task Write(Func<Task> write) => state.SessionsCannotBeWritten ? Task.FromException(Down()) : write();
 
-        public Task StartAsync(NewUserSession session, Guid? replaces = null) => Write(() => inner.StartAsync(session, replaces));
+        public Task<bool> StartAsync(NewUserSession session, AccountSessionState account, Guid? replaces = null) =>
+            state.SessionsCannotBeWritten ? Task.FromException<bool>(Down()) : inner.StartAsync(session, account, replaces);
 
         public Task RevokeAsync(Guid id, Guid userId, string reason, DateTimeOffset at) => Write(() => inner.RevokeAsync(id, userId, reason, at));
 
