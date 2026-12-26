@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
@@ -75,63 +74,39 @@ public static class AuthEndpoints
 
             try
             {
-                var account = await accountService.AuthenticateAsync(username, password);
-                // Read after the password check, which may have upgraded the stored hash. The
-                // session is tied to this state and ends when it changes.
-                var session = account == null ? null : await accounts.GetSessionStateAsync(account.Guid);
-                if (account == null || session == null)
+                var authenticated = await accountService.AuthenticateAsync(username, password);
+                var state = authenticated == null ? null : await accounts.GetSessionStateAsync(authenticated.Account.Guid);
+                if (authenticated == null || state == null)
                 {
                     throw new UnauthorizedAccessException("Invalid username or password.");
                 }
-                
+                var account = authenticated.Account;
+                // The session is tied to this state and ends when it changes: with the hash the password
+                // was checked against, which need not be the one stored by now.
+                state = state with { PasswordHash = authenticated.PasswordHash };
+
                 // Warmup cache - fire-and-forget (no await, no wrapper)
                 _ = dataProvider.WarmupAsync(account.Guid);
 
                 // A session lasts the lifetime set in the panel from now; it outlives the browser only
                 // when the user asked to stay signed in and may.
                 var settings = ctx.RequestServices.GetRequiredService<IPanelSettings>();
-                var started = ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, session);
+                var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, state);
 
                 // Stored before the cookie is made: if that fails, nobody is signed in. A session
                 // this browser already has ends with it, since its cookie is replaced and nobody
                 // could sign it out any more.
-                var sessionId = Guid.NewGuid();
+                var session = SessionCookie.NewSession(ctx, account.Guid, staySignedIn, ctx.RequestServices.GetRequiredService<TimeProvider>());
                 Guid? replaced = Guid.TryParse(ctx.User.FindFirst(SessionPolicy.IdClaimType)?.Value, out var current) ? current : null;
-                await sessions.StartAsync(
-                    new NewUserSession(sessionId, account.Guid, started, staySignedIn, ip, ctx.Request.Headers.UserAgent), replaced);
-
-                var claims = new List<Claim>
+                if (!await sessions.StartAsync(session, state, replaced))
                 {
-                    // FullName is empty, never null, for an account without names, such as one from the setup.
-                    new Claim(ClaimTypes.Name, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName),
-                    new Claim(ClaimTypes.NameIdentifier, account.Guid.ToString()),
-                    new Claim("username", account.Username),
-                    new Claim("guid", account.Guid.ToString()),
-                    new Claim(SessionStamp.ClaimType, SessionStamp.Of(session)),
-                    new Claim(SessionPolicy.IdClaimType, sessionId.ToString()),
-                    new Claim(SessionPolicy.StartedClaimType, SessionPolicy.FormatStarted(started)),
-                    new Claim(SessionPolicy.PersistentClaimType, staySignedIn ? "true" : "false")
-                };
-                
-                // The role comes from the same state as the stamp, so the two always agree.
-                if (session.IsAdmin)
-                {
-                    claims.Add(new Claim(ClaimTypes.Role, "Admin"));
+                    // The password, or whether the account is an administrator, changed during the sign-in.
+                    throw new UnauthorizedAccessException("Invalid username or password.");
                 }
 
-                // Issue cookie auth
-                var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-                var principal = new ClaimsPrincipal(identity);
-                var authProps = new AuthenticationProperties
-                {
-                    IsPersistent = staySignedIn,
-                    IssuedUtc = started,
-                    ExpiresUtc = SessionPolicy.EndsAt(started, settings),
-                    // A fixed end: using the session does not move it.
-                    AllowRefresh = false
-                };
-                await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, authProps);
+                // FullName is empty, never null, for an account without names, such as one from the setup.
+                await SessionCookie.IssueAsync(ctx, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName,
+                    state, session, settings);
 
                 // Reset failed attempts after success
                 await lockoutSvc.ResetFailedAttemptsAsync(username, client);
@@ -214,7 +189,7 @@ public static class AuthEndpoints
         });
 
         // Who am I
-        endpoints.MapGet("/api/me", async (HttpContext ctx, IPanelModeProvider panelMode, ILocalIdRegistry localIds) =>
+        endpoints.MapGet("/api/me", async (HttpContext ctx, IPanelModeProvider panelMode, ILocalIdRegistry localIds, PasswordPolicy passwordPolicy) =>
         {
             if (ctx.User?.Identity?.IsAuthenticated == true)
             {
@@ -227,11 +202,12 @@ public static class AuthEndpoints
                 var isAdmin = ctx.User.IsInRole("Admin") || ctx.User.Claims.Any(c => c.Type == ClaimTypes.Role && c.Value == "Admin");
                 Logger.Debug("Retrieved info for user {Username}.", username);
                 var localId = await LoadOwnAddressAsync(ctx, localIds);
-                // The mode lets the app warn that it runs as a demo.
+                // The mode lets the app warn that it runs as a demo; the minimum is for the forms that set a password.
                 return Results.Ok(new
                 {
                     username, displayName, isAdmin, mode = panelMode.Mode.ToString(),
-                    localId = localId?.LocalId, localDn = localId?.LocalDn
+                    localId = localId?.LocalId, localDn = localId?.LocalDn,
+                    passwordMinLength = passwordPolicy.MinLength
                 });
             }
             Logger.Warning("Unauthenticated request to /api/me.");
