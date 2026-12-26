@@ -74,6 +74,22 @@ public class FirstRunSetupEndpointTests : IClassFixture<ProductionModeWebApplica
     }
 
     [Fact]
+    public async Task Status_TellsTheShortestPassword_WhileTheSetupIsOpen_AndNotAfterwards()
+    {
+        await OpenSetupAsync();
+        var open = await NewClient().GetFromJsonAsync<JsonElement>("/api/setup/status");
+        // The page goes on with this answer, so it has to say it too.
+        var started = await NewClient().PostAsJsonAsync("/api/setup/start", new { code = (string?)null });
+
+        _factory.Setup.NotRequired();
+        var closed = await NewClient().GetFromJsonAsync<JsonElement>("/api/setup/status");
+
+        Assert.Equal(12, open.GetProperty("passwordMinLength").GetInt32());
+        Assert.Equal(12, (await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("passwordMinLength").GetInt32());
+        Assert.Equal(JsonValueKind.Null, closed.GetProperty("passwordMinLength").ValueKind);
+    }
+
+    [Fact]
     public async Task Start_WithinTheWindow_ReservesTheSetupForThatBrowser()
     {
         await OpenSetupAsync();
