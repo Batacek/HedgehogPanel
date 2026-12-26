@@ -44,6 +44,26 @@ public static class ClientNetwork
         return IPAddress.TryParse(address.Trim(), out var parsed) ? KeyOf(parsed, config) : address.Trim();
     }
 
+    /// <summary>
+    /// The key for an address an administrator typed, or null when it is not an address. A grouped
+    /// IPv6 network is accepted too, since the audit log shows a lockout with it.
+    /// </summary>
+    public static string? KeyOfTyped(string text, RateLimitConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var trimmed = text.Trim();
+
+        if (config.GroupIpv6Networks && IPNetwork.TryParse(trimmed, out var network)
+            && KeyOf(network.BaseAddress, config) is var key && key.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+            return key;
+
+        // Only an IPv4 address written in full: .NET reads "10" as 0.0.0.10 and "010.0.0.1" as 8.0.0.1.
+        return IPAddress.TryParse(trimmed, out var address)
+               && (address.AddressFamily == AddressFamily.InterNetworkV6 || address.ToString() == trimmed)
+            ? KeyOf(address, config)
+            : null;
+    }
+
     /// <summary>Refuses a prefix length outside what <see cref="KeyOf(IPAddress?, RateLimitConfig)"/> can use.</summary>
     public static void Validate(RateLimitConfig config)
     {
