@@ -90,7 +90,7 @@ public static class NodeEndpoints
                     name: request.Name.Trim(),
                     ipAddress: NodeInputPolicy.NormalizeAddress(request.IpAddress),
                     port: request.Port,
-                    description: request.Description
+                    description: TextPolicy.Normalize(request.Description)
                 );
 
                 if (addresses.Check(node.IpAddress) is { } refusal)
@@ -147,7 +147,7 @@ public static class NodeEndpoints
                     name: request.Name.Trim(),
                     ipAddress: NodeInputPolicy.NormalizeAddress(request.IpAddress),
                     port: request.Port,
-                    description: request.Description
+                    description: TextPolicy.Normalize(request.Description)
                 );
 
                 if (addresses.Check(updatedNode.IpAddress) is { } refusal)
@@ -266,9 +266,8 @@ public static class NodeEndpoints
     }
 
     /// <summary>
-    /// Text an administrator typed, as it goes into the audit log. The database cannot store a NUL
-    /// character in the event's details and would drop the whole event, so control characters are
-    /// written out. Text longer than the audit log shows is cut; an IPv6 zone can have any length.
+    /// Text of a node as it goes into the audit log: with control characters written out, and cut to
+    /// what the audit log shows. Nodes stored before the rules for their text may hold either.
     /// </summary>
     private static string? ForAudit(string? text)
     {
