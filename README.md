@@ -85,6 +85,8 @@ A new version of the panel may change the database schema. The panel records the
 
 Group names are unique in databases created from the current `create.sql`; the panel checks it either way. To add the constraint to an older database, once it has no duplicate names: `ALTER TABLE groups ADD CONSTRAINT groups_name_key UNIQUE (name);`
 
+Version 7 of the schema limits the length of names, e-mails, descriptions and node addresses to what the panel accepts. It changes no data: a column that already holds longer text gets no limit, and the migration says which one (`docker compose logs migrate`, or the panel's log). The panel checks new text either way. To add a limit later, once the text is shorter, for example: `ALTER TABLE users ADD CONSTRAINT users_firstname_length_check CHECK (char_length(firstname) <= 100);`
+
 For a database on another machine, require TLS:
 
 | Setting | Default | Meaning |
@@ -207,7 +209,7 @@ A client can cause some events with every request: requests refused by the rate 
 
 Events are kept for 365 days by default; an administrator changes it under **Settings → Audit log** (`GET`/`PUT /api/admin/settings/audit`). It can be 0, which keeps events for good, or from 30 to 3650 days: no shorter, so an administrator's account in the wrong hands cannot erase the traces of what it did by shortening it. Older events are deleted every hour, in batches. Each change of the retention is recorded as `Security.AuditRetentionUpdated`, and each run that deletes something as `Audit.Pruned`, with how many events and up to when.
 
-Each event shows its type, time, outcome, the user and the administrator involved, the client address, the user agent (cut to 512 characters), and `details`: the parts of the stored metadata the panel lists as safe to show. The user agent, the request path and a typed username come from the client as they were, so a page that shows them must escape them.
+Each event shows its type, time, outcome, the user and the administrator involved, the client address, the user agent (cut to 512 characters), and `details`: the parts of the stored metadata the panel lists as safe to show. The user agent, the request path and a typed username come from the client, so a page that shows them must escape them. All text is stored with control characters written out (a line break as `\n`), and text in the metadata is cut to 512 characters. An event the database does not take is reported as an error in the panel's log.
 
 ---
 ## Connecting a daemon to the panel
