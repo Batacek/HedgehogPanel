@@ -56,6 +56,7 @@ public static class AuditEventDetails
         ["to"] = "to",
         ["retentionDays"] = "retentionDays",
         ["before"] = "before",
+        ["isDefault"] = "isDefault",
         // Session settings and who may stay signed in.
         ["lifetimeHours"] = "lifetimeHours",
         ["previousLifetimeHours"] = "previousLifetimeHours",
