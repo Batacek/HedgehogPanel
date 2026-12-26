@@ -63,7 +63,12 @@ CREATE TABLE users (
                        lastname VARCHAR,
                        password_hash VARCHAR NOT NULL, -- bcrypt hash made by the panel, or a locked$ marker for a locked account
                        created_at TIMESTAMP DEFAULT now(),
-                       stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false -- may not keep a session after the browser closes
+                       stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false, -- may not keep a session after the browser closes
+                       -- The panel checks the same limits before it stores anything, here and in the tables below.
+                       CONSTRAINT users_email_length_check CHECK (char_length(email) <= 254),
+                       CONSTRAINT users_firstname_length_check CHECK (char_length(firstname) <= 100),
+                       CONSTRAINT users_middlename_length_check CHECK (char_length(middlename) <= 100),
+                       CONSTRAINT users_lastname_length_check CHECK (char_length(lastname) <= 100)
 );
 
 -- Groups
@@ -72,7 +77,9 @@ CREATE TABLE groups (
                         name VARCHAR NOT NULL UNIQUE, -- looked up by name; "admin" grants the Admin role
                         description TEXT,
                         created_at TIMESTAMP DEFAULT now(),
-                        stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false -- members may not keep a session after the browser closes
+                        stay_signed_in_denied BOOLEAN NOT NULL DEFAULT false, -- members may not keep a session after the browser closes
+                        CONSTRAINT groups_name_length_check CHECK (char_length(name) <= 64),
+                        CONSTRAINT groups_description_length_check CHECK (char_length(description) <= 500)
 );
 
 -- Users <-> Groups (many-to-many)
@@ -103,7 +110,10 @@ CREATE TABLE nodes (
                        created_at TIMESTAMP DEFAULT now(),
                        daemon_key_pin VARCHAR(64), -- SHA-256 of the daemon's TLS public key, Base64
                        CONSTRAINT nodes_status_check
-                           CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible', 'KeyMismatch'))
+                           CHECK (status IN ('Unknown', 'Unpaired', 'Online', 'Offline', 'Incompatible', 'KeyMismatch')),
+                       CONSTRAINT nodes_name_length_check CHECK (char_length(name) <= 64),
+                       CONSTRAINT nodes_ip_address_length_check CHECK (char_length(ip_address) <= 253),
+                       CONSTRAINT nodes_description_length_check CHECK (char_length(description) <= 500)
 );
 
 -- Certificate authorities whose certificates the panel accepts from daemons, besides pinned keys
@@ -112,7 +122,8 @@ CREATE TABLE daemon_certificate_authorities (
                        name VARCHAR NOT NULL,
                        certificate TEXT NOT NULL, -- PEM
                        fingerprint VARCHAR(64) NOT NULL UNIQUE,
-                       created_at TIMESTAMP DEFAULT now()
+                       created_at TIMESTAMP DEFAULT now(),
+                       CONSTRAINT daemon_certificate_authorities_name_length_check CHECK (char_length(name) <= 100)
 );
 
 -- Servers
@@ -124,7 +135,9 @@ CREATE TABLE servers (
                          description TEXT,
                          node_uuid UUID,
                          created_at TIMESTAMP DEFAULT now(),
-                         FOREIGN KEY (node_uuid) REFERENCES nodes(uuid) ON DELETE SET NULL
+                         FOREIGN KEY (node_uuid) REFERENCES nodes(uuid) ON DELETE SET NULL,
+                         CONSTRAINT servers_name_length_check CHECK (char_length(name) <= 100),
+                         CONSTRAINT servers_description_length_check CHECK (char_length(description) <= 500)
 );
 
 -- Services
@@ -314,7 +327,8 @@ VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trus
        (3, 'Audit log: indexes for listing security events newest first, by username and by address'),
        (4, 'Panel settings that administrators change in the panel'),
        (5, 'Sessions: users and groups that may not stay signed in'),
-       (6, 'Sessions: one row per sign-in, so that signing out ends the session itself');
+       (6, 'Sessions: one row per sign-in, so that signing out ends the session itself'),
+       (7, 'Limits for the length of names, e-mails, descriptions and node addresses');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
