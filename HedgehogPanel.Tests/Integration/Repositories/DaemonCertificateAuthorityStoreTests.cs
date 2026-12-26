@@ -102,6 +102,9 @@ public sealed class DaemonCertificateAuthorityStoreTests
         await Assert.ThrowsAsync<ValidationException>(() => _store.AddAsync("  ", pem));
         await Assert.ThrowsAsync<ValidationException>(() =>
             _store.AddAsync(new string('a', DaemonCertificateAuthorityStore.MaxNameLength + 1), pem));
+        await Assert.ThrowsAsync<ValidationException>(() => _store.AddAsync("\u200b", pem));
+        await Assert.ThrowsAsync<ValidationException>(() => _store.AddAsync("Office\nCA", pem));
+        Assert.Empty(await _store.ListAsync());
     }
 
     [Fact]
