@@ -98,6 +98,8 @@ public static class SetupEndpoints
 
             if (req is null || string.IsNullOrWhiteSpace(req.Email))
                 return Results.BadRequest(new { error = "Missing required fields." });
+            if (EmailPolicy.Check(req.Email.Trim()) is { } emailProblem)
+                return Results.BadRequest(new { error = emailProblem });
 
             var problem = UsernamePolicy.Check(req.Username) ?? PasswordPolicy.Check(req.Password);
             if (problem != null)
