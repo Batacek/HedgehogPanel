@@ -54,6 +54,11 @@ public class Program
             var migrator = new SchemaMigrator(database.ConnectionString);
             var before = migrator.CurrentVersionAsync().GetAwaiter().GetResult();
             var applied = migrator.MigrateAsync().GetAwaiter().GetResult();
+            foreach (var warning in migrator.Warnings)
+            {
+                Console.WriteLine($"Warning: {warning}");
+            }
+
             Console.WriteLine(applied == 0
                 ? $"The database schema is up to date (version {before})."
                 : $"Applied {applied} migration(s); the database schema is at version {SchemaMigrator.LatestVersion}.");
