@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Services;
+using HedgehogPanel.Infrastructure.Daemon;
 using HedgehogPanel.Infrastructure.Persistence.PostgreSQL;
 using HedgehogPanel.Tests.Integration.TestFixtures;
 using Npgsql;
@@ -77,6 +79,9 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         // Stored sessions.
         Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.user_sessions') IS NOT NULL"));
 
+        // Limits for the length of text.
+        Assert.Equal(12, (await LengthChecksAsync()).Length);
+
         // The audit log's indexes.
         foreach (var index in new[] { "idx_user_security_events_time", "idx_user_security_events_username_time", "idx_user_security_events_ip_time" })
             Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{index}') IS NOT NULL"));
@@ -133,7 +138,7 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         // Version 5, with an account in it.
         await ExecuteAsync("""
             DROP TABLE user_sessions;
-            DELETE FROM schema_migrations WHERE version = 6;
+            DELETE FROM schema_migrations WHERE version >= 6;
             INSERT INTO users (username, email, password_hash) VALUES ('kept', 'kept@hedgehog.batacek.eu', 'hash');
             """);
         Assert.Equal(5, await Migrator.CurrentVersionAsync());
@@ -148,6 +153,85 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
             DELETE FROM users;
             """);
         Assert.Equal(0L, await ScalarAsync<long>("SELECT count(*) FROM user_sessions"));
+    }
+
+    [Fact]
+    public async Task TextLimits_AreAdded_AndTheLimitsAreThoseThePanelChecks()
+    {
+        await TakeBackToVersion6Async();
+        Assert.Empty(await LengthChecksAsync());
+
+        var migrator = Migrator;
+        Assert.Equal(SchemaMigrator.Migrations.Count - 6, await migrator.MigrateAsync());
+
+        Assert.Empty(migrator.Warnings);
+        Assert.Equal(new[]
+        {
+            $"daemon_certificate_authorities.name {DaemonCertificateAuthorityStore.MaxNameLength}",
+            $"groups.description {TextPolicy.MaxDescriptionLength}",
+            $"groups.name {TextPolicy.MaxGroupNameLength}",
+            $"nodes.description {NodeInputPolicy.MaxDescriptionLength}",
+            $"nodes.ip_address {NodeInputPolicy.MaxAddressLength}",
+            $"nodes.name {NodeInputPolicy.MaxNameLength}",
+            $"servers.description {TextPolicy.MaxDescriptionLength}",
+            $"servers.name {TextPolicy.MaxServerNameLength}",
+            $"users.email {EmailPolicy.MaxLength}",
+            $"users.firstname {TextPolicy.MaxPersonNameLength}",
+            $"users.lastname {TextPolicy.MaxPersonNameLength}",
+            $"users.middlename {TextPolicy.MaxPersonNameLength}"
+        }, await LengthChecksAsync());
+
+        // Characters count, not bytes; a missing name is fine.
+        await ExecuteAsync("INSERT INTO users (username, email, password_hash, firstname) VALUES ('fits', repeat('ž', 254), 'hash', repeat('ž', 100))");
+        var ex = await Assert.ThrowsAsync<PostgresException>(() =>
+            ExecuteAsync("INSERT INTO users (username, email, password_hash) VALUES ('long', repeat('e', 255), 'hash')"));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, ex.SqlState);
+        Assert.Equal("users_email_length_check", ex.ConstraintName);
+    }
+
+    [Fact]
+    public async Task TextLimits_AreLeftOutWhereLongerTextIsStored_WhichStaysAndCanBeChanged()
+    {
+        await TakeBackToVersion6Async();
+        await ExecuteAsync("""
+            INSERT INTO users (username, email, password_hash, firstname) VALUES ('kept', 'kept@hedgehog.batacek.eu', 'old', repeat('x', 101));
+            INSERT INTO servers (name, hostname, daemon_port, description) VALUES ('kept', '', 22, repeat('y', 501));
+            """);
+
+        var migrator = Migrator;
+        await migrator.MigrateAsync();
+
+        Assert.Equal(SchemaMigrator.LatestVersion, await Migrator.CurrentVersionAsync());
+        var checks = await LengthChecksAsync();
+        Assert.Equal(10, checks.Length);
+        Assert.DoesNotContain(checks, c => c.StartsWith("users.firstname ") || c.StartsWith("servers.description "));
+
+        // The warnings name the column, never what is in it.
+        Assert.Equal(2, migrator.Warnings.Count);
+        Assert.Contains(migrator.Warnings, w => w.StartsWith("users.firstname already holds text longer than 100 characters"));
+        Assert.Contains(migrator.Warnings, w => w.StartsWith("servers.description already holds text longer than 500 characters"));
+        Assert.DoesNotContain(migrator.Warnings, w => w.Contains("xxx") || w.Contains("yyy"));
+
+        await ExecuteAsync("UPDATE users SET password_hash = 'new' WHERE username = 'kept'; UPDATE servers SET daemon_port = 23");
+        Assert.Equal(1L, await ScalarAsync<long>("SELECT count(*) FROM users WHERE password_hash = 'new' AND length(firstname) = 101"));
+        Assert.Equal(1L, await ScalarAsync<long>("SELECT count(*) FROM servers WHERE daemon_port = 23 AND length(description) = 501"));
+    }
+
+    [Fact]
+    public async Task TextLimits_CanBeAppliedAgain()
+    {
+        var created = await SchemaAsync();
+        await ExecuteAsync("DELETE FROM schema_migrations WHERE version = 7; ALTER TABLE groups DROP CONSTRAINT groups_name_length_check");
+
+        // Some of the constraints are there already, as after an attempt by hand.
+        var migrator = Migrator;
+        Assert.Equal(1, await migrator.MigrateAsync());
+        Assert.Equal(created, await SchemaAsync());
+        Assert.Empty(migrator.Warnings);
+
+        await ExecuteAsync("DELETE FROM schema_migrations WHERE version = 7");
+        Assert.Equal(1, await Migrator.MigrateAsync());
+        Assert.Equal(created, await SchemaAsync());
     }
 
     [Fact]
@@ -201,8 +285,31 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         ) AS lines
         """);
 
+    /// <summary>The columns with a limit for their text and that limit, as <c>table.column limit</c>, in order.</summary>
+    private static Task<string[]> LengthChecksAsync() => ScalarAsync<string[]>("""
+        SELECT coalesce(array_agg(line ORDER BY line COLLATE "C"), '{}') FROM (
+            SELECT format('%s.%s %s', c.conrelid::regclass, a.attname, substring(pg_get_constraintdef(c.oid) FROM '<= (\d+)')) AS line
+            FROM pg_constraint c
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+            WHERE c.contype = 'c' AND c.conname LIKE '%\_length\_check'
+        ) AS lines
+        """);
+
+    private static Task TakeBackToVersion6Async() => ExecuteAsync(DropTextLimits + "DELETE FROM schema_migrations WHERE version >= 7;");
+
+    private const string DropTextLimits = """
+        ALTER TABLE users DROP CONSTRAINT users_email_length_check, DROP CONSTRAINT users_firstname_length_check,
+            DROP CONSTRAINT users_middlename_length_check, DROP CONSTRAINT users_lastname_length_check;
+        ALTER TABLE groups DROP CONSTRAINT groups_name_length_check, DROP CONSTRAINT groups_description_length_check;
+        ALTER TABLE nodes DROP CONSTRAINT nodes_name_length_check, DROP CONSTRAINT nodes_ip_address_length_check,
+            DROP CONSTRAINT nodes_description_length_check;
+        ALTER TABLE daemon_certificate_authorities DROP CONSTRAINT daemon_certificate_authorities_name_length_check;
+        ALTER TABLE servers DROP CONSTRAINT servers_name_length_check, DROP CONSTRAINT servers_description_length_check;
+
+        """;
+
     /// <summary>The schema as it was before the panel recorded versions.</summary>
-    private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync("""
+    private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync(DropTextLimits + """
         DROP TABLE schema_migrations;
         DROP TABLE user_sessions;
         DROP TABLE panel_settings;
