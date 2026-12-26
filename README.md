@@ -144,7 +144,7 @@ Signing in creates a session cookie that page scripts cannot read. The panel doe
 
 The panel keeps a record of every session in the database (`user_sessions`: whose it is, when it started and was last used, the address and browser it was started from). Signing out ends the session itself, not just the browser's copy of the cookie, so a copy taken before does not work any more. Other sessions of the same user go on. Signing in again in the same browser ends the session it had. If the panel cannot end the session, for example because the database is down, signing out fails with a message instead of pretending that it worked.
 
-Every request checks the session against its record and its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. A session refused for one of these reasons stays ended, even if the account is changed back later. Each ended session is recorded in the audit log as `Session.Revoked` with the reason, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+Every request checks the session against its record and its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Changing or setting a password, and changing who is in the `admin` group, ends the stored sessions in the same step. A session ended for one of these reasons stays ended, even if the account is changed back later. Each ended session is recorded in the audit log as `Session.Revoked` with the reason, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
 
 Updating to the version that added `user_sessions` signs everyone out once, because older cookies belong to no recorded session. After restoring a database backup, empty the table (`TRUNCATE user_sessions`): sessions signed out after the backup was made would otherwise be valid again until their lifetime ends. This signs everyone out.
 
@@ -162,7 +162,7 @@ The keys that protect the session cookie and the antiforgery tokens are kept in 
 
 ### Request limits
 
-Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in and the first-run setup have stricter limits of their own. So do changing nodes and calls that make the panel contact a daemon (pairing, *Ping*, trusting a key and reading the load): 120 in five minutes together, enough to ping every node the page can list once.
+Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in, changing one's own password and the first-run setup have stricter limits of their own. So do changing nodes and calls that make the panel contact a daemon (pairing, *Ping*, trusting a key and reading the load): 120 in five minutes together, enough to ping every node the page can list once.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -181,6 +181,7 @@ The panel hashes passwords itself with bcrypt; the database only ever sees the h
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
+| `Security__Passwords__MinLength` | `12` | The shortest password that can be set, from 1 to 64 characters. Any other value stops the panel at startup. An administrator can set another minimum in the panel |
 | `Security__Passwords__WorkFactor` | `12` | bcrypt work factor; each step doubles the time a hash takes. Below 10 is refused outside Development |
 | `Security__Passwords__UsePepper` | `false` | Also mixes a secret kept outside the database into every hash, so a copy of the database alone is not enough to guess passwords |
 | `Security__Passwords__Pepper` | empty | The pepper itself, at least 32 bytes. When empty, it is read from the pepper file |
@@ -188,6 +189,23 @@ The panel hashes passwords itself with bcrypt; the database only ever sees the h
 
 > [!WARNING]
 > With the pepper on, **back up the pepper file together with the database.** Without it nobody can sign in, and a new pepper cannot bring the old passwords back. The panel refuses to start rather than lock accounts out: when the pepper is turned off while passwords still depend on it, or when the pepper file is missing while such passwords exist.
+
+### Which passwords are accepted
+
+A new password needs at least 12 characters by default. An administrator changes the minimum under **Settings → Passwords** (`GET`/`PUT /api/admin/settings/passwords` with `{ "minLength": 14 }`). That value then counts instead of the configured one, until *Reset to default* (`{ "useDefault": true }`) goes back to it. Each change is recorded in the audit log as `Security.PasswordSettingsUpdated`. A minimum below 8 is possible, for development; the panel logs a warning about it when it is set and at every start.
+
+The minimum applies wherever a password is set: to new accounts, in the first-run setup, and when a password is changed or set by an administrator. Passwords that are already set keep working, even shorter ones. Whatever the minimum is, the panel refuses:
+
+- an empty password, or one of spaces only;
+- more than 256 characters;
+- in production mode, `admin123` for `admin` and `user123` for `default_user`, because the panel would lock those accounts at its next start.
+
+### Changing a password
+
+- **Your own**, under **Account settings** (`POST /api/account/password` with `currentPassword` and `newPassword`). It takes the current password, and the new one has to differ from it. After 5 wrong guesses in 15 minutes the session has to wait, whatever address they came from; all sessions of an account together have 15. This does not lock signing in.
+- **Somebody else's**, as an administrator, under **Administration → Users** (`PUT /api/admin/users/{username}/password` with `newPassword`). This also makes an account usable again that a production panel locked because of its public default password. Administrators change their own password only on the account page.
+
+Either way, every session of the account ends at once. Only the browser in which you change your own password stays signed in, with a new session. Changes are recorded in the audit log as `User.PasswordChanged` (failed attempts too) and `User.PasswordSet`, never with a password.
 
 ---
 ## Audit log
