@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using HedgehogPanel.Tests.Integration.TestFixtures;
+using Npgsql;
 using Xunit;
 
 namespace HedgehogPanel.Tests.Integration.Endpoints;
@@ -125,6 +126,32 @@ public class FirstRunSetupEndpointTests : IClassFixture<ProductionModeWebApplica
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.True(_factory.Setup.IsRequired);
+    }
+
+    [Fact]
+    public async Task Complete_WithABadEmail_IsRefusedAndStoresNothing()
+    {
+        await OpenSetupAsync();
+        var client = await StartedClientAsync();
+
+        foreach (var email in new[]
+                 {
+                     "no address", "First <first@hedgehog.batacek.eu>",
+                     "first@hedgehog.batacek.eu\r\nBcc: other@hedgehog.batacek.eu", new string('f', 255) + "@hedgehog.batacek.eu"
+                 })
+        {
+            var response = await client.PostAsJsonAsync("/api/setup/complete",
+                new { username = "first_admin", email, password = "First_Admin_Password_1" });
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.StartsWith("E-mail", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+
+        Assert.True(_factory.Setup.IsRequired);
+        await using var connection = new NpgsqlConnection(_db.ConnectionString);
+        await connection.OpenAsync();
+        await using var count = new NpgsqlCommand("SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM groups)", connection);
+        Assert.Equal(0L, await count.ExecuteScalarAsync());
     }
 
     [Fact]
