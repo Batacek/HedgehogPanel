@@ -27,13 +27,13 @@ public static class SetupEndpoints
     {
         // Also tells the login page which mode the panel runs in, so it shows the demo
         // credentials only on a demo panel.
-        endpoints.MapGet("/api/setup/status", (HttpContext ctx, FirstRunSetup setup, IPanelModeProvider mode) =>
+        endpoints.MapGet("/api/setup/status", (HttpContext ctx, FirstRunSetup setup, IPanelModeProvider mode, PasswordPolicy passwordPolicy) =>
         {
             var status = setup.Status(ctx.Request.Cookies[ReservationCookie]);
-            return Results.Ok(Describe(status, mode.Mode));
+            return Results.Ok(Describe(status, mode.Mode, passwordPolicy));
         }).AllowAnonymous();
 
-        endpoints.MapPost("/api/setup/start", async (HttpContext ctx, StartSetupRequest? req, FirstRunSetup setup, IPanelModeProvider mode, IWebHostEnvironment env) =>
+        endpoints.MapPost("/api/setup/start", async (HttpContext ctx, StartSetupRequest? req, FirstRunSetup setup, IPanelModeProvider mode, PasswordPolicy passwordPolicy, IWebHostEnvironment env) =>
         {
             var ip = ClientIp(ctx);
             var token = ctx.Request.Cookies[ReservationCookie];
@@ -55,7 +55,7 @@ public static class SetupEndpoints
                         Path = "/api/setup",
                         IsEssential = true
                     });
-                    return Results.Ok(Describe(setup.Status(result.Token), mode.Mode));
+                    return Results.Ok(Describe(setup.Status(result.Token), mode.Mode, passwordPolicy));
 
                 case SetupStartOutcome.NotRequired:
                     return Results.NotFound(new { error = "The panel is already set up." });
@@ -86,7 +86,7 @@ public static class SetupEndpoints
         .RequireRateLimiting(RateLimitPolicy);
 
         endpoints.MapPost("/api/setup/complete", async (HttpContext ctx, CompleteSetupRequest? req, FirstRunSetup setup,
-            IAccountService accounts, IGroupService groups) =>
+            IAccountService accounts, IGroupService groups, PasswordPolicy passwordPolicy) =>
         {
             var token = ctx.Request.Cookies[ReservationCookie];
             if (!setup.Holds(token))
@@ -101,7 +101,7 @@ public static class SetupEndpoints
             if (EmailPolicy.Check(req.Email.Trim()) is { } emailProblem)
                 return Results.BadRequest(new { error = emailProblem });
 
-            var problem = UsernamePolicy.Check(req.Username) ?? PasswordPolicy.Check(req.Password);
+            var problem = UsernamePolicy.Check(req.Username) ?? passwordPolicy.Check(req.Username, req.Password);
             if (problem != null)
                 return Results.BadRequest(new { error = problem });
 
@@ -137,14 +137,16 @@ public static class SetupEndpoints
         return endpoints;
     }
 
-    private static object Describe(SetupStatus status, PanelMode mode) => new
+    private static object Describe(SetupStatus status, PanelMode mode, PasswordPolicy passwordPolicy) => new
     {
         mode = mode.ToString(),
         required = status.Required,
         codeRequired = status.CodeRequired,
         openSecondsLeft = status.OpenSecondsLeft,
         inProgressElsewhere = status.InProgressElsewhere,
-        yours = status.Yours
+        yours = status.Yours,
+        // Only for the form that creates the first administrator.
+        passwordMinLength = status.Required ? passwordPolicy.MinLength : (int?)null
     };
 
     private static string ClientIp(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
