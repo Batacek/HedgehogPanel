@@ -43,6 +43,7 @@ public class EndpointAccessTests : IClassFixture<HedgehogWebApplicationFactory>
         "GET /api/me",
         "GET /api/nodes",
         "GET /api/servers",
+        "POST /api/account/password", // one's own, and only with the current one
         "POST /api/logout",
         "PUT /api/local-ids/servers/{id}",
         "PUT /api/local-ids/services/{id}"
