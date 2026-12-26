@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using Microsoft.Extensions.Hosting;
 
@@ -28,6 +29,21 @@ public interface IPanelSettings
 
     /// <summary>Checks and stores the session settings. Throws <see cref="ValidationException"/> for a lifetime out of range.</summary>
     Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy);
+
+    /// <summary>The shortest password that can be set: the one set in the panel, otherwise the configured one.</summary>
+    int PasswordMinLength { get; }
+
+    /// <summary>The minimum from the configuration, which counts while none is set in the panel.</summary>
+    int DefaultPasswordMinLength { get; }
+
+    /// <summary>Whether an administrator set a minimum in the panel.</summary>
+    bool PasswordMinLengthIsSet { get; }
+
+    /// <summary>
+    /// Checks and stores a new minimum, or goes back to the configured one when
+    /// <paramref name="length"/> is null. Throws <see cref="ValidationException"/> for a value out of range.
+    /// </summary>
+    Task SetPasswordMinLengthAsync(int? length, Guid? updatedBy);
 }
 
 /// <summary>
@@ -58,6 +74,13 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
     public const bool DefaultStaySignedInAllowed = true;
 
+    public const string PasswordMinLengthKey = "passwords.min_length";
+    public const int LowestPasswordMinLength = 1;
+    public const int HighestPasswordMinLength = 64;
+
+    /// <summary>A minimum below this is allowed, for development, but the panel warns about it.</summary>
+    public const int ShortPasswordMinLength = 8;
+
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
 
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(PanelSettings));
@@ -70,10 +93,23 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     private int _auditRetentionDays = DefaultAuditRetentionDays;
     private int _sessionLifetimeHours = DefaultSessionLifetimeHours;
     private int _staySignedInAllowed = DefaultStaySignedInAllowed ? 1 : 0;
+    private int _passwordMinLength;
+    private int _passwordMinLengthIsSet;
 
-    public PanelSettings(IPanelSettingsRepository repository)
+    /// <param name="repository">Where the settings are stored.</param>
+    /// <param name="config">Has the defaults that can be configured; without it they are the built-in ones.</param>
+    public PanelSettings(IPanelSettingsRepository repository, HedgehogConfig? config = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+
+        DefaultPasswordMinLength = (config?.Security.Passwords ?? new PasswordConfig()).MinLength;
+        if (CheckPasswordMinLength(DefaultPasswordMinLength) != null)
+        {
+            throw new InvalidOperationException(
+                $"Security.Passwords.MinLength is {DefaultPasswordMinLength}; it must be from {LowestPasswordMinLength} to " +
+                $"{HighestPasswordMinLength}. The default is {new PasswordConfig().MinLength}.");
+        }
+        _passwordMinLength = DefaultPasswordMinLength;
     }
 
     public int AuditRetentionDays => Volatile.Read(ref _auditRetentionDays);
@@ -81,6 +117,18 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     public int SessionLifetimeHours => Volatile.Read(ref _sessionLifetimeHours);
 
     public bool StaySignedInAllowed => Volatile.Read(ref _staySignedInAllowed) == 1;
+
+    public int PasswordMinLength => Volatile.Read(ref _passwordMinLength);
+
+    public int DefaultPasswordMinLength { get; }
+
+    public bool PasswordMinLengthIsSet => Volatile.Read(ref _passwordMinLengthIsSet) == 1;
+
+    /// <summary>Why <paramref name="length"/> is not an acceptable minimum password length, or null when it is.</summary>
+    public static string? CheckPasswordMinLength(int length) =>
+        length >= LowestPasswordMinLength && length <= HighestPasswordMinLength
+            ? null
+            : $"The minimum password length must be from {LowestPasswordMinLength} to {HighestPasswordMinLength} characters.";
 
     /// <summary>Why <paramref name="hours"/> is not an acceptable session lifetime, or null when it is.</summary>
     public static string? CheckSessionLifetimeHours(int hours) =>
@@ -122,6 +170,25 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         }
     }
 
+    public async Task SetPasswordMinLengthAsync(int? length, Guid? updatedBy)
+    {
+        var problem = length is { } wanted ? CheckPasswordMinLength(wanted) : null;
+        if (problem != null) throw new ValidationException(problem);
+
+        if (length is { } chosen)
+            await _repository.SetAsync(PasswordMinLengthKey, chosen.ToString(CultureInfo.InvariantCulture), updatedBy);
+        else
+            await _repository.RemoveAsync(PasswordMinLengthKey);
+
+        lock (_lock)
+        {
+            _version++;
+            Volatile.Write(ref _passwordMinLength, length ?? DefaultPasswordMinLength);
+            Volatile.Write(ref _passwordMinLengthIsSet, length.HasValue ? 1 : 0);
+        }
+        WarnAboutShortPasswords();
+    }
+
     /// <summary>Reads every setting from the database.</summary>
     public async Task LoadAsync()
     {
@@ -132,6 +199,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         var auditRetention = ReadInt(stored, AuditRetentionKey, DefaultAuditRetentionDays, CheckAuditRetentionDays);
         var sessionLifetime = ReadInt(stored, SessionLifetimeKey, DefaultSessionLifetimeHours, CheckSessionLifetimeHours);
         var staySignedIn = ReadBool(stored, StaySignedInAllowedKey, DefaultStaySignedInAllowed);
+        var passwordMinLength = ReadInt(stored, PasswordMinLengthKey, DefaultPasswordMinLength, CheckPasswordMinLength);
 
         lock (_lock)
         {
@@ -139,6 +207,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
             Volatile.Write(ref _auditRetentionDays, auditRetention);
             Volatile.Write(ref _sessionLifetimeHours, sessionLifetime);
             Volatile.Write(ref _staySignedInAllowed, staySignedIn ? 1 : 0);
+            Volatile.Write(ref _passwordMinLength, passwordMinLength);
+            Volatile.Write(ref _passwordMinLengthIsSet, stored.ContainsKey(PasswordMinLengthKey) ? 1 : 0);
         }
     }
 
@@ -146,7 +216,17 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     {
         // Before the panel serves requests: a setting that tightens security must hold from the start.
         await LoadAsync();
+        WarnAboutShortPasswords();
         await base.StartAsync(cancellationToken);
+    }
+
+    private void WarnAboutShortPasswords()
+    {
+        var length = PasswordMinLength;
+        if (length >= ShortPasswordMinLength) return;
+
+        Logger.Warning("New passwords may be as short as {MinLength} character(s). Allow less than {Short} only for " +
+                       "development; short passwords are easy to guess.", length, ShortPasswordMinLength);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
