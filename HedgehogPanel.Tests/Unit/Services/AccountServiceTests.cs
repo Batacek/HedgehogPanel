@@ -207,6 +207,50 @@ public class AccountServiceTests
     }
 
     [Fact]
+    public async Task CreateAccountAsync_StoresTextTrimmed_AndNothingForNamesThatCannotBeSeen()
+    {
+        _mockRepo.Setup(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>())).ReturnsAsync(true);
+
+        var account = await _service.CreateAccountAsync("user", " mail@hedgehog.batacek.eu ", "longenough1", " Ji\u0159\u00ed\n", "\u200b", "O'Brien");
+
+        Assert.Equal("mail@hedgehog.batacek.eu", account.Email);
+        Assert.Equal("Ji\u0159\u00ed", account.FirstName);
+        Assert.Null(account.MiddleName);
+        Assert.Equal("O'Brien", account.LastName);
+    }
+
+    [Theory]
+    [InlineData("mail", null, null, null)]
+    [InlineData("mail@hedgehog.batacek.eu\r\nBcc: x@hedgehog.batacek.eu", null, null, null)]
+    [InlineData("mail@hedgehog.batacek.eu", "a\nb", null, null)]
+    [InlineData("mail@hedgehog.batacek.eu", null, "a\0b", null)]
+    [InlineData("mail@hedgehog.batacek.eu", null, null, "a\u202eb")]
+    public async Task CreateAccountAsync_WithUnacceptableText_StoresNothing(string email, string? first, string? middle, string? last)
+    {
+        await Assert.ThrowsAsync<ValidationException>(() => _service.CreateAccountAsync("user", email, "longenough1", first, middle, last));
+        _mockRepo.Verify(r => r.CreateAsync(It.IsAny<Account>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAccountAsync_ChecksOnlyTheTextThatChanges()
+    {
+        // Stored before the rules for e-mails and names.
+        var id = Guid.NewGuid();
+        var stored = new Account(id, "user", "no address", true, null, "line\nbreak", null, "Old");
+        _mockRepo.Setup(r => r.GetByGuidAsync(id)).ReturnsAsync(stored);
+        _mockRepo.Setup(r => r.UpdateAsync(It.IsAny<Account>(), It.IsAny<string?>())).ReturnsAsync(true);
+
+        Assert.True(await _service.UpdateAccountAsync(new Account(id, "user", "no address", true, null, "line\nbreak", null, "New")));
+        Assert.True(await _service.UpdateAccountAsync(stored, "brand-new-password"));
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            _service.UpdateAccountAsync(new Account(id, "user", "still no address", true, null, "line\nbreak", null, "Old")));
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            _service.UpdateAccountAsync(new Account(id, "user", "no address", true, null, "line\nbreak", null, "a\nb")));
+        _mockRepo.Verify(r => r.UpdateAsync(It.IsAny<Account>(), It.IsAny<string?>()), Times.Exactly(2));
+    }
+
+    [Fact]
     public async Task GetAccountByUsernameAsync_CallsRepository()
     {
         // Arrange
