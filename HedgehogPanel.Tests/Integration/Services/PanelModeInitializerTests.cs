@@ -128,6 +128,25 @@ public sealed class PanelModeInitializerTests : IDisposable
     }
 
     [Fact]
+    public async Task Production_LockingAnAccount_EndsItsSessions_AndLeavesTheOthers()
+    {
+        await _db.CleanDatabaseAsync();
+        var locked = await SeedAsync("admin", _hasher.Hash("admin123"), DefaultAccounts.AdminGroup);
+        var kept = await SeedAsync("default_user", _hasher.Hash("a password of its own"));
+        var sessions = new UserSessionRepository(new EndpointTestConnectionFactory(_db.ConnectionString));
+        foreach (var user in new[] { locked, kept })
+        {
+            await sessions.StartAsync(new NewUserSession(user, user, DateTimeOffset.UtcNow, false, "203.0.113.9", null),
+                (await _accounts.GetSessionStateAsync(user))!);
+        }
+
+        await Initializer(PanelMode.Production).PrepareProductionAsync();
+
+        Assert.Equal("account locked", (await _accounts.GetSessionStateAsync(locked, locked))!.Session!.RevokedReason);
+        Assert.False((await _accounts.GetSessionStateAsync(kept, kept))!.Session!.Revoked);
+    }
+
+    [Fact]
     public async Task Production_LeavesDefaultUsernamesWithTheirOwnPasswords()
     {
         await _db.CleanDatabaseAsync();
