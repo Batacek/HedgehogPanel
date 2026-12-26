@@ -171,6 +171,13 @@ public class SecurityConfig
 public class PasswordConfig
 {
     /// <summary>
+    /// The shortest password that can be set, 1 to 64 characters; an administrator can set another
+    /// minimum in the panel, which then counts instead. Below 8 is meant for development and logged
+    /// as a warning. Passwords that are already set keep working whatever their length.
+    /// </summary>
+    public int MinLength { get; set; } = 12;
+
+    /// <summary>
     /// bcrypt work factor: each step doubles the time one hash takes. Passwords hashed with
     /// a lower factor are rehashed when their owner next signs in. Values below 10 are
     /// accepted only in Development, where they keep tests fast.
