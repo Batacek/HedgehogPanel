@@ -63,6 +63,11 @@ public class AccountService : IAccountService
     public async Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null)
     {
         EnsureAcceptable(password);
+        email = TextPolicy.Normalize(email) ?? string.Empty;
+        firstName = TextPolicy.Normalize(firstName);
+        middleName = TextPolicy.Normalize(middleName);
+        lastName = TextPolicy.Normalize(lastName);
+        EnsureTextAcceptable(EmailPolicy.Check(email) ?? TextPolicy.CheckPersonNames(firstName, middleName, lastName));
         var account = new Account(Guid.NewGuid(), username, email, true, null, firstName, middleName, lastName);
         var success = await _accountRepository.CreateAsync(account, _passwordHasher.Hash(password));
         if (!success) throw new Exception("Failed to create account");
@@ -72,6 +77,8 @@ public class AccountService : IAccountService
 
     public async Task<bool> UpdateAccountAsync(Account account, string? newPassword = null)
     {
+        await EnsureNewTextAcceptableAsync(account);
+
         if (newPassword == null)
             return await _accountRepository.UpdateAsync(account);
 
@@ -114,6 +121,29 @@ public class AccountService : IAccountService
     {
         var problem = PasswordPolicy.Check(password);
         if (problem != null) throw new ValidationException(problem);
+    }
+
+    private static void EnsureTextAcceptable(string? problem)
+    {
+        if (problem != null) throw new ValidationException(problem);
+    }
+
+    /// <summary>
+    /// Checks the e-mail and names that differ from the stored ones. What is already stored may be
+    /// older than the rules, and must not keep the account from being changed in other ways, such
+    /// as getting a new password.
+    /// </summary>
+    private async Task EnsureNewTextAcceptableAsync(Account account)
+    {
+        var stored = await _accountRepository.GetByGuidAsync(account.Guid);
+        if (stored == null) return; // no such account; the update will change nothing
+
+        EnsureTextAcceptable(
+            (account.Email == stored.Email ? null : EmailPolicy.Check(account.Email))
+            ?? TextPolicy.CheckPersonNames(
+                account.FirstName == stored.FirstName ? null : account.FirstName,
+                account.MiddleName == stored.MiddleName ? null : account.MiddleName,
+                account.LastName == stored.LastName ? null : account.LastName));
     }
 
     /// <summary>
