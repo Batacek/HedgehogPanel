@@ -69,7 +69,7 @@ public static class AdminEndpoints
             }));
         }).RequireAuthorization();
 
-        group.MapPost("/users", async (HttpContext ctx, CreateUserRequest req, IAccountService accountService) =>
+        group.MapPost("/users", async (HttpContext ctx, CreateUserRequest req, IAccountService accountService, PasswordPolicy passwordPolicy) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrEmpty(req.Password))
                 return Results.BadRequest(new { error = "Missing required fields." });
@@ -91,7 +91,7 @@ public static class AdminEndpoints
                 return Results.BadRequest(new { error = usernameProblem });
 
             // The same rules the account service enforces, checked here for a friendly 400.
-            var passwordProblem = PasswordPolicy.Check(req.Password);
+            var passwordProblem = passwordPolicy.Check(req.Username, req.Password);
             if (passwordProblem != null)
                 return Results.BadRequest(new { error = passwordProblem });
 
@@ -162,6 +162,44 @@ public static class AdminEndpoints
             }
 
             return ok ? Results.Ok(new { success = true }) : Results.NotFound(new { error = "User not found." });
+        }).RequireAuthorization();
+
+        // For somebody who forgot the password, and for an account locked with a marker instead of a
+        // hash. Whoever is signed in to the account is signed out.
+        group.MapPut("/users/{username}/password", async (HttpContext ctx, string username, SetPasswordRequest? req, IAccountService accountService,
+            PasswordPolicy passwordPolicy, PasswordChangeLimiter passwordChanges) =>
+        {
+            if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
+
+            var account = await accountService.GetAccountByUsernameAsync(username.Trim());
+            if (account is null) return Results.NotFound(new { error = "User not found." });
+
+            Guid? actorGuid = Guid.TryParse(ctx.User?.FindFirst("guid")?.Value, out var actor) ? actor : null;
+            if (account.Guid == actorGuid)
+            {
+                // The account page asks for the current password, so a session left open is not enough.
+                return Results.BadRequest(new { error = "Change your own password in your account settings." });
+            }
+
+            var problem = passwordPolicy.Check(account.Username, req?.NewPassword);
+            if (problem != null) return Results.BadRequest(new { error = problem });
+
+            if (!await accountService.SetPasswordAsync(account, req!.NewPassword!))
+                return Results.NotFound(new { error = "User not found." });
+
+            passwordChanges.Reset(account.Guid);
+            Logger.Warning("An administrator set a new password for user {Username}; every session of the user ended.", account.Username);
+            await Logger.LogSecurityEventAsync(new SecurityEvent(
+                "User.PasswordSet",
+                account.Guid,
+                actorGuid,
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                ctx.Request.Headers["User-Agent"],
+                true,
+                new { username = account.Username, performedBy = "admin" }
+            ));
+
+            return Results.Ok(new { success = true });
         }).RequireAuthorization();
 
         group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
@@ -385,6 +423,7 @@ public static class AdminEndpoints
 
     public record CreateUserRequest(string Username, string Email, string Password, string? FirstName, string? MiddleName, string? LastName);
     public record CreateServerRequest(string Name, string? Description, string? OwnerUsername);
+    public record SetPasswordRequest(string? NewPassword);
     public record UnlockUserRequest(string ClientIp);
     public record UpdateLockoutSettingsRequest(int MaxFailedAttempts, int LockoutMinutes);
     public record CreateGroupRequest(string Name, string? Description);
