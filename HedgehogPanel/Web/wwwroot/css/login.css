@@ -218,6 +218,7 @@ button { cursor: pointer; }
   color: var(--text-dim);
   font-weight: 500;
 }
+.field .help { font-size: 11.5px; color: var(--text-mute); }
 .input {
   background: var(--bg-2);
   border: 1px solid var(--line);
