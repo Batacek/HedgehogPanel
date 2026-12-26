@@ -1,6 +1,16 @@
 /* Generated from JSX via Babel (preset: react); this file is the source of record. */
 /* Account settings — first/last name, password, language. */
 
+/* Why a new password cannot be sent as it is, or null. The server checks it again and has the last
+   word; this only answers at once, in the user's language. */
+const newPasswordProblem = (t, password, repeated) => {
+  const min = window.CURRENT_USER?.passwordMinLength || 1;
+  if (password !== repeated) return t("acct.pw_mismatch");
+  if (!password.trim()) return t("acct.pw_blank");
+  if (password.length < min) return t("acct.pw_short").replace("{min}", min);
+  return null;
+};
+
 const AccountPage = ({
   user,
   onUpdateUser
@@ -15,6 +25,7 @@ const AccountPage = ({
   const [newPw, setNewPw] = React.useState("");
   const [confPw, setConfPw] = React.useState("");
   const [pwMsg, setPwMsg] = React.useState(null);
+  const [pwBusy, setPwBusy] = React.useState(false);
   const saveProfile = e => {
     e.preventDefault();
     onUpdateUser?.({
@@ -25,15 +36,41 @@ const AccountPage = ({
     setProfileSaved(true);
     setTimeout(() => setProfileSaved(false), 2500);
   };
-  const changePw = e => {
+  const changePw = async e => {
     e.preventDefault();
-    if (newPw !== confPw) {
+    if (pwBusy) return;
+    const problem = newPasswordProblem(t, newPw, confPw);
+    if (problem) {
       setPwMsg({
         tone: "danger",
-        text: t("acct.pw_mismatch")
+        text: problem
       });
       return;
     }
+    setPwBusy(true);
+    setPwMsg(null);
+    const res = await window.__hh_api("/api/account/password", {
+      method: "POST",
+      body: JSON.stringify({
+        currentPassword: curPw,
+        newPassword: newPw
+      })
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setPwBusy(false);
+    if (res && res.status === 401) {
+      window.__hh_to_login();
+      return;
+    }
+    if (!res || !res.ok) {
+      const failure = data.failure || (res && res.status === 429 ? "TooManyAttempts" : null);
+      setPwMsg({
+        tone: "danger",
+        text: failure ? t("acct.pw_failed." + failure, data.error) : data.error || t("acct.pw_failed")
+      });
+      return;
+    }
+    /* The answer brought the cookie of a new session, so this browser goes on. */
     setPwMsg({
       tone: "success",
       text: t("acct.pw_changed")
@@ -41,7 +78,6 @@ const AccountPage = ({
     setCurPw("");
     setNewPw("");
     setConfPw("");
-    setTimeout(() => setPwMsg(null), 3000);
   };
   return /*#__PURE__*/React.createElement("div", {
     className: "page",
@@ -162,38 +198,55 @@ const AccountPage = ({
       color: "var(--text-mute)",
       marginTop: -2
     }
-  }, t("acct.password.hint")), /*#__PURE__*/React.createElement("form", {
+  }, t("acct.password.hint").replace("{min}", window.CURRENT_USER?.passwordMinLength ?? "?")), /*#__PURE__*/React.createElement("form", {
     onSubmit: changePw,
     style: {
       marginTop: 12
     }
   }, pwMsg && /*#__PURE__*/React.createElement("div", {
     className: "note " + pwMsg.tone,
+    role: pwMsg.tone === "danger" ? "alert" : "status",
     style: {
       marginBottom: 12
     }
-  }, pwMsg.text), /*#__PURE__*/React.createElement("div", {
+  }, pwMsg.text), /*#__PURE__*/React.createElement("input", {
+    // Tells password managers which account the new password belongs to.
+    type: "text",
+    autoComplete: "username",
+    value: user.username,
+    readOnly: true,
+    hidden: true
+  }), /*#__PURE__*/React.createElement("div", {
     className: "form-grid cols-3"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("acct.cur_pw")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "acct-cur-pw"
+  }, t("acct.cur_pw")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "acct-cur-pw",
     type: "password",
     value: curPw,
     onChange: e => setCurPw(e.target.value),
     autoComplete: "current-password"
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("acct.new_pw")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "acct-new-pw"
+  }, t("acct.new_pw")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "acct-new-pw",
     type: "password",
     value: newPw,
     onChange: e => setNewPw(e.target.value),
     autoComplete: "new-password"
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("acct.confirm_pw")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "acct-confirm-pw"
+  }, t("acct.confirm_pw")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "acct-confirm-pw",
     type: "password",
     value: confPw,
     onChange: e => setConfPw(e.target.value),
@@ -207,11 +260,11 @@ const AccountPage = ({
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     type: "submit",
-    disabled: !curPw || !newPw || !confPw
+    disabled: pwBusy || !curPw || !newPw || !confPw
   }, /*#__PURE__*/React.createElement(Icon, {
     name: "key",
     size: 13
-  }), t("acct.section.password"))))), /*#__PURE__*/React.createElement("div", {
+  }), t(pwBusy ? "acct.pw_busy" : "acct.section.password"))))), /*#__PURE__*/React.createElement("div", {
     className: "card"
   }, /*#__PURE__*/React.createElement("h3", {
     style: {
