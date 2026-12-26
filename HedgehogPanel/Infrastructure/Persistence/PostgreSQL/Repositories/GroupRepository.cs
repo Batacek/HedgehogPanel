@@ -159,7 +159,7 @@ public class GroupRepository : IGroupRepository
         cmd.Parameters.AddWithValue("@u", userGuid);
         cmd.Parameters.AddWithValue("@g", groupGuid);
         cmd.Parameters.AddWithValue("@p", priority);
-        return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+        return await ChangeMembershipAsync(npgsqlConn, userGuid, cmd);
     }
 
     public async Task<bool> RemoveMemberAsync(Guid groupGuid, Guid userGuid)
@@ -171,7 +171,31 @@ public class GroupRepository : IGroupRepository
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@g", groupGuid);
         cmd.Parameters.AddWithValue("@u", userGuid);
-        return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+        return await ChangeMembershipAsync(npgsqlConn, userGuid, cmd);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="change"/> and, when it makes the user an administrator or takes that
+    /// away, ends the sessions of the user in the same step. Their cookies would be refused anyway,
+    /// but an unused one would be good again once the membership is changed back.
+    /// </summary>
+    private static async Task<bool> ChangeMembershipAsync(NpgsqlConnection connection, Guid userGuid, NpgsqlCommand change)
+    {
+        await using var transaction = await connection.BeginTransactionAsync();
+        // A sign-in at the same moment waits for this or is waited for (see UserSessionRepository.StartAsync).
+        await using var account = new NpgsqlCommand("SELECT 1 FROM users WHERE uuid = @u FOR NO KEY UPDATE", connection, transaction);
+        account.Parameters.AddWithValue("@u", userGuid);
+        await DbExceptionGuard.ExecuteAsync(() => account.ExecuteNonQueryAsync());
+
+        var before = await AccountRepository.ReadSessionStateAsync(connection, transaction, userGuid);
+        change.Transaction = transaction;
+        var changed = await DbExceptionGuard.ExecuteAsync(() => change.ExecuteNonQueryAsync()) > 0;
+        var after = await AccountRepository.ReadSessionStateAsync(connection, transaction, userGuid);
+        if (before?.IsAdmin != after?.IsAdmin)
+            await UserSessionRepository.EndAllAsync(connection, transaction, userGuid, "account changed");
+
+        await transaction.CommitAsync();
+        return changed;
     }
 
     private static Group MapGroup(NpgsqlDataReader reader)
