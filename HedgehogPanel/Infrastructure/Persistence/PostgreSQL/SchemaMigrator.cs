@@ -126,6 +126,45 @@ public sealed class SchemaMigrator
             );
             CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_uuid);
             CREATE INDEX IF NOT EXISTS idx_user_sessions_started ON user_sessions(started_at);
+            """),
+
+        // PostgreSQL checks a constraint, even one added as NOT VALID, on every later change of a row,
+        // so with a longer value in place an account could not even get a new password. Such a column
+        // keeps no limit; the panel checks new text itself either way.
+        new(7, "Limits for the length of names, e-mails, descriptions and node addresses", """
+            DO $$
+            DECLARE
+                item RECORD;
+            BEGIN
+                FOR item IN
+                    SELECT table_name, column_name, max_length,
+                           format('%s_%s_length_check', table_name, column_name) AS constraint_name
+                    FROM (VALUES
+                        ('users', 'email', 254),
+                        ('users', 'firstname', 100),
+                        ('users', 'middlename', 100),
+                        ('users', 'lastname', 100),
+                        ('groups', 'name', 64),
+                        ('groups', 'description', 500),
+                        ('nodes', 'name', 64),
+                        ('nodes', 'ip_address', 253),
+                        ('nodes', 'description', 500),
+                        ('daemon_certificate_authorities', 'name', 100),
+                        ('servers', 'name', 100),
+                        ('servers', 'description', 500)
+                    ) AS limits (table_name, column_name, max_length)
+                LOOP
+                    CONTINUE WHEN EXISTS (SELECT 1 FROM pg_constraint
+                                          WHERE conname = item.constraint_name AND conrelid = item.table_name::regclass);
+                    BEGIN
+                        EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (char_length(%I) <= %s)',
+                                       item.table_name, item.constraint_name, item.column_name, item.max_length);
+                    EXCEPTION WHEN check_violation THEN
+                        RAISE WARNING '%.% already holds text longer than % characters, so the database does not limit it. Nothing was changed.',
+                            item.table_name, item.column_name, item.max_length;
+                    END;
+                END LOOP;
+            END $$;
             """)
     ];
 
@@ -134,11 +173,15 @@ public sealed class SchemaMigrator
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(SchemaMigrator));
 
     private readonly string _connectionString;
+    private readonly List<string> _warnings = new();
 
     public SchemaMigrator(string connectionString)
     {
         _connectionString = connectionString;
     }
+
+    /// <summary>What the applied migrations could not do and somebody should know about.</summary>
+    public IReadOnlyList<string> Warnings => _warnings;
 
     /// <summary>The highest version recorded in the database, or 0 for a database from before versions.</summary>
     public async Task<int> CurrentVersionAsync(CancellationToken cancellationToken = default)
@@ -152,6 +195,13 @@ public sealed class SchemaMigrator
     public async Task<int> MigrateAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
+        connection.Notice += (_, e) =>
+        {
+            // Notices, such as "already exists, skipping", are part of applying a migration twice.
+            if (e.Notice.InvariantSeverity != "WARNING") return;
+            _warnings.Add(e.Notice.MessageText);
+            Logger.Warning("Migrating the database: {Warning}", e.Notice.MessageText);
+        };
         await connection.OpenAsync(cancellationToken);
 
         if (!await VersionTableExistsAsync(connection, cancellationToken))
