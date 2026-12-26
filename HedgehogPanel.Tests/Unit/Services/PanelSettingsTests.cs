@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Infrastructure.Configuration;
 using Moq;
 using Xunit;
 
@@ -163,6 +164,96 @@ public class PanelSettingsTests
         Assert.Equal(PanelSettings.DefaultSessionLifetimeHours, settings.SessionLifetimeHours);
         Assert.True(settings.StaySignedInAllowed);
         _repository.Verify(r => r.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid?>()), Times.Never);
+    }
+
+    private PanelSettings WithConfiguredMinimum(int configured, Dictionary<string, string>? stored = null)
+    {
+        _repository.Setup(r => r.LoadAllAsync()).ReturnsAsync(stored ?? new Dictionary<string, string>());
+        var config = new HedgehogConfig();
+        config.Security.Passwords.MinLength = configured;
+        return new PanelSettings(_repository.Object, config);
+    }
+
+    [Fact]
+    public async Task PasswordsNeedTwelveCharacters_ByDefault()
+    {
+        var settings = Settings();
+
+        await settings.LoadAsync();
+
+        Assert.Equal(12, settings.PasswordMinLength);
+        Assert.Equal(12, settings.DefaultPasswordMinLength);
+        Assert.False(settings.PasswordMinLengthIsSet);
+    }
+
+    [Fact]
+    public async Task TheMinimumSetInThePanel_WinsOverTheConfiguredOne()
+    {
+        var configuredOnly = WithConfiguredMinimum(20);
+        await configuredOnly.LoadAsync();
+        Assert.Equal(20, configuredOnly.PasswordMinLength);
+        Assert.False(configuredOnly.PasswordMinLengthIsSet);
+
+        var both = WithConfiguredMinimum(20, new() { [PanelSettings.PasswordMinLengthKey] = "9" });
+        await both.LoadAsync();
+        Assert.Equal(9, both.PasswordMinLength);
+        Assert.Equal(20, both.DefaultPasswordMinLength);
+        Assert.True(both.PasswordMinLengthIsSet);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("65")]
+    [InlineData("twelve")]
+    public async Task AStoredMinimumOutOfBounds_IsIgnoredForTheConfiguredOne_AndCanBeRemoved(string stored)
+    {
+        var settings = WithConfiguredMinimum(15, new() { [PanelSettings.PasswordMinLengthKey] = stored });
+
+        await settings.LoadAsync();
+
+        Assert.Equal(15, settings.PasswordMinLength);
+        Assert.True(settings.PasswordMinLengthIsSet);
+        await settings.SetPasswordMinLengthAsync(null, null);
+        Assert.False(settings.PasswordMinLengthIsSet);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(64)]
+    public async Task AValidMinimum_IsStoredAndUsed_AndGoingBackDeletesIt(int length)
+    {
+        var settings = WithConfiguredMinimum(15);
+        var admin = Guid.NewGuid();
+
+        await settings.SetPasswordMinLengthAsync(length, admin);
+        Assert.Equal(length, settings.PasswordMinLength);
+        Assert.True(settings.PasswordMinLengthIsSet);
+        _repository.Verify(r => r.SetAsync(PanelSettings.PasswordMinLengthKey, length.ToString(), admin), Times.Once);
+
+        await settings.SetPasswordMinLengthAsync(null, admin);
+        Assert.Equal(15, settings.PasswordMinLength);
+        Assert.False(settings.PasswordMinLengthIsSet);
+        _repository.Verify(r => r.RemoveAsync(PanelSettings.PasswordMinLengthKey), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(65)]
+    [InlineData(int.MaxValue)]
+    public async Task AMinimumOutOfBounds_IsRefused_InThePanelAndInTheConfiguration(int length)
+    {
+        var settings = WithConfiguredMinimum(15);
+
+        await Assert.ThrowsAsync<ValidationException>(() => settings.SetPasswordMinLengthAsync(length, null));
+        var configured = Assert.Throws<InvalidOperationException>(() => WithConfiguredMinimum(length));
+
+        Assert.Equal(15, settings.PasswordMinLength);
+        _repository.Verify(r => r.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid?>()), Times.Never);
+        Assert.Contains("Security.Passwords.MinLength", configured.Message);
+        Assert.Contains("from 1 to 64", configured.Message);
     }
 
     [Fact]
