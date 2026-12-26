@@ -40,13 +40,28 @@ public interface IAccountRepository
     Task<(Guid Id, string PasswordHash)?> GetPasswordHashAsync(string username);
 
     /// <summary>
-    /// Replaces the stored password hash of an account and nothing else, for example when an
-    /// old hash is upgraded at sign-in.
+    /// Replaces the stored password hash of an account by another hash of the same password, for
+    /// example when an old hash is upgraded at sign-in. Nothing changes when the account no longer
+    /// has <paramref name="expectedHash"/>, so a password changed at the same moment is not undone.
+    /// </summary>
+    /// <param name="id">The GUID of the account.</param>
+    /// <param name="expectedHash">The hash that is replaced.</param>
+    /// <param name="passwordHash">The new hash, stored as given.</param>
+    /// <returns>True if the hash was replaced.</returns>
+    Task<bool> UpdatePasswordHashAsync(Guid id, string expectedHash, string passwordHash);
+
+    /// <summary>
+    /// Gives an account another password, or locks it, and ends every session it has, all or
+    /// nothing. A sign-in at the same moment either has its session ended too or fails.
     /// </summary>
     /// <param name="id">The GUID of the account.</param>
     /// <param name="passwordHash">The new hash, stored as given.</param>
-    /// <returns>True if the account exists and was updated.</returns>
-    Task<bool> UpdatePasswordHashAsync(Guid id, string passwordHash);
+    /// <param name="reason">Why the sessions end.</param>
+    /// <param name="expectedHash">When given, nothing happens if the account no longer has this hash.</param>
+    /// <param name="newSession">A session to start in the same step, the only one the account has afterwards.</param>
+    /// <returns>What sessions of the account depend on now, or null if nothing happened.</returns>
+    Task<AccountSessionState?> SetPasswordAsync(
+        Guid id, string passwordHash, string reason, string? expectedHash = null, NewUserSession? newSession = null);
 
     /// <summary>Counts accounts whose password hash starts with <paramref name="prefix"/>.</summary>
     Task<int> CountPasswordHashesStartingWithAsync(string prefix);
