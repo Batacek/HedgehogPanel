@@ -51,6 +51,55 @@ public class NodeInputPolicyTests
     }
 
     [Theory]
+    [MemberData(nameof(TextPolicyTests.BadInAnyName), MemberType = typeof(TextPolicyTests))]
+    public void Check_RefusesNamesWithControlCharactersOrLineBreaks(string name)
+    {
+        Assert.StartsWith("Node name", NodeInputPolicy.Check(name, "10.0.0.5", 50051, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(TextPolicyTests.Good), MemberType = typeof(TextPolicyTests))]
+    public void Check_AcceptsNamesInAnyScript(string name)
+    {
+        Assert.Null(NodeInputPolicy.Check(name, "10.0.0.5", 50051, name));
+    }
+
+    [Fact]
+    public void Check_JudgesTextAsItIsStored()
+    {
+        Assert.Null(NodeInputPolicy.Check(" node\n", "10.0.0.5", 50051, "first line\r\nsecond line\r\n"));
+        Assert.Null(NodeInputPolicy.Check(new string('n', NodeInputPolicy.MaxNameLength), "10.0.0.5", 50051, new string('d', NodeInputPolicy.MaxDescriptionLength)));
+        Assert.Equal("Node name is required.", NodeInputPolicy.Check("\u200b", "10.0.0.5", 50051, null));
+        Assert.StartsWith("Description", NodeInputPolicy.Check("node", "10.0.0.5", 50051, "a\0b"));
+    }
+
+    [Theory]
+    [InlineData("fe80::1%eth0")]
+    [InlineData("fe80::1%3")]
+    [InlineData("[fe80::1%br-1234567890ab]")]
+    [InlineData("fe80::1%Ethernet_32769")]
+    public void Check_AcceptsZones(string address)
+    {
+        Assert.Null(NodeInputPolicy.Check("node", address, 50051, null));
+    }
+
+    [Fact]
+    public void Check_RefusesZonesNoInterfaceHas()
+    {
+        Assert.Null(NodeInputPolicy.Check("node", "fe80::1%" + new string('z', NodeInputPolicy.MaxZoneLength), 50051, null));
+        foreach (var zone in new[] { new string('z', NodeInputPolicy.MaxZoneLength + 1), "eth0\0", "eth0\nx", "a b", "\u001b[31m", "\u202eeth0" })
+            Assert.StartsWith("The zone", NodeInputPolicy.Check("node", "fe80::1%" + zone, 50051, null));
+    }
+
+    [Fact]
+    public void Check_RefusesOverlongAddresses()
+    {
+        // .NET reads any number of leading zeros in an IPv4 address.
+        Assert.Equal("Node address must not exceed 253 characters.",
+            NodeInputPolicy.Check("node", new string('0', NodeInputPolicy.MaxAddressLength) + "12.0.0.1", 50051, null));
+    }
+
+    [Theory]
     [InlineData(" 10.0.0.5 ", "10.0.0.5")]
     [InlineData("[2001:db8::1]", "2001:db8::1")]
     [InlineData("node.example.com", "node.example.com")]
