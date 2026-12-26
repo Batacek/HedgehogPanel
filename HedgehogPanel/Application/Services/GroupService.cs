@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Infrastructure.Persistence.Store;
@@ -32,6 +33,10 @@ public class GroupService : IGroupService
 
     public async Task<Group> CreateGroupAsync(string name, string? description)
     {
+        name = TextPolicy.Normalize(name) ?? string.Empty;
+        description = TextPolicy.Normalize(description);
+        if (TextPolicy.CheckGroup(name, description) is { } problem) throw new ValidationException(problem);
+
         var group = new Group(Guid.NewGuid(), name, description);
         var success = await _groups.CreateAsync(group);
         if (!success) throw new Exception("Failed to create group");
