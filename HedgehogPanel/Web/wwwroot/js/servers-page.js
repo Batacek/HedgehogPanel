@@ -337,6 +337,7 @@ const NewServerModal = ({
     className: "input",
     value: name,
     onChange: e => setName(e.target.value),
+    maxLength: 100,
     placeholder: "Web Server"
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
@@ -382,6 +383,7 @@ const NewServerModal = ({
     rows: "2",
     value: desc,
     onChange: e => setDesc(e.target.value),
+    maxLength: 500,
     placeholder: "\u2014"
   }))));
 };
