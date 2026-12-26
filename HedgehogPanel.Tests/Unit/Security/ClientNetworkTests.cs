@@ -82,6 +82,36 @@ public class ClientNetworkTests
     }
 
     [Theory]
+    [InlineData(" 198.51.100.7 ", "198.51.100.7")]
+    [InlineData("2001:DB8:1:2:0:0:0:abcd", "2001:db8:1:2::abcd")]
+    [InlineData("::ffff:198.51.100.7", "::ffff:198.51.100.7")]
+    [InlineData("10", null)] // .NET would read it as 0.0.0.10
+    [InlineData("198.51.100", null)]
+    [InlineData("0300.51.100.7", null)]
+    [InlineData("198.51.100.7:5050", null)]
+    [InlineData("198.51.100.7, 198.51.100.8", null)]
+    [InlineData("198.51.100.0/24", null)]
+    [InlineData("2001:db8:1:2::/64", null)]
+    [InlineData("panel.example.com", null)]
+    [InlineData("unknown", null)]
+    public void ATypedAddress_HasToBeAnAddress(string text, string? key)
+    {
+        Assert.Equal(key, ClientNetwork.KeyOfTyped(text, Off));
+    }
+
+    [Theory]
+    [InlineData("2001:db8:1:2::abcd", "2001:db8:1:2::/64")]
+    [InlineData("2001:DB8:1:2::/64", "2001:db8:1:2::/64")] // as the audit log shows a lockout of the network
+    [InlineData("198.51.100.7", "198.51.100.7")]
+    [InlineData("2001:db8:1::/48", null)]
+    [InlineData("198.51.100.7/32", null)]
+    [InlineData("not-an-address", null)]
+    public void Grouped_ATypedAddress_MayAlsoBeAGroupedNetwork(string text, string? key)
+    {
+        Assert.Equal(key, ClientNetwork.KeyOfTyped(text, Grouped()));
+    }
+
+    [Theory]
     [InlineData(31)]
     [InlineData(129)]
     [InlineData(0)]
