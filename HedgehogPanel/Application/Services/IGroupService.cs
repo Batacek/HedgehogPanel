@@ -20,7 +20,10 @@ public interface IGroupService
 
     Task<Group?> GetGroupByNameAsync(string name);
 
-    /// <summary>Creates a group. Throws <see cref="HedgehogPanel.Domain.Exceptions.DuplicateEntityException"/> if the name is taken.</summary>
+    /// <summary>
+    /// Creates a group. Throws <see cref="HedgehogPanel.Domain.Exceptions.DuplicateEntityException"/> if the name is taken
+    /// and <see cref="HedgehogPanel.Application.Exceptions.ValidationException"/> if <see cref="TextPolicy"/> refuses the text.
+    /// </summary>
     Task<Group> CreateGroupAsync(string name, string? description);
 
     /// <summary>Deletes a group by name. Returns false if no such group exists.</summary>
