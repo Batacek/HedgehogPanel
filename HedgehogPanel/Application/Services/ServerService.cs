@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Infrastructure.Logging;
@@ -31,9 +32,13 @@ public class ServerService : IServerService
         return await _serverRepository.ListAsync(limit, offset);
     }
 
-    public async Task<Server> CreateServerAsync(string name, string hostname, int port = 22)
+    public async Task<Server> CreateServerAsync(string name, string hostname, int port = 22, string? description = null)
     {
-        var server = new Server(Guid.NewGuid(), name, hostname, port);
+        name = TextPolicy.Normalize(name) ?? string.Empty;
+        description = TextPolicy.Normalize(description);
+        if (TextPolicy.CheckServer(name, description) is { } problem) throw new ValidationException(problem);
+
+        var server = new Server(Guid.NewGuid(), name, hostname, port, description: description);
         var success = await _serverRepository.CreateAsync(server);
         if (!success) throw new Exception("Failed to create server");
         return server;
@@ -41,6 +46,15 @@ public class ServerService : IServerService
 
     public async Task<bool> UpdateServerAsync(Server server)
     {
+        // Only what changes is checked: text stored before these rules must not block other changes.
+        var stored = await _serverRepository.GetByGuidAsync(server.Guid);
+        if (stored != null)
+        {
+            var problem = (server.Name == stored.Name ? null : TextPolicy.CheckName("Server name", server.Name, TextPolicy.MaxServerNameLength))
+                          ?? (server.Description == stored.Description ? null : TextPolicy.CheckDescription(server.Description));
+            if (problem != null) throw new ValidationException(problem);
+        }
+
         return await _serverRepository.UpdateAsync(server);
     }
 
