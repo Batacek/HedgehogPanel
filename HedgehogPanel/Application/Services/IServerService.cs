@@ -22,8 +22,10 @@ public interface IServerService
     /// <param name="name">The name of the server to create. This value cannot be null or empty.</param>
     /// <param name="hostname">The hostname of the server to create. This value cannot be null or empty.</param>
     /// <param name="port">The port number for the server. Defaults to 22 if not provided.</param>
+    /// <param name="description">What the server is for. Optional.</param>
     /// <returns>A task representing the asynchronous operation. The task result contains the newly created server instance.</returns>
-    Task<Server> CreateServerAsync(string name, string hostname, int port = 22);
+    /// <exception cref="HedgehogPanel.Application.Exceptions.ValidationException"><see cref="TextPolicy"/> refuses the name or the description.</exception>
+    Task<Server> CreateServerAsync(string name, string hostname, int port = 22, string? description = null);
 
     /// Updates the details of an existing server.
     /// <param name="server">The server entity containing updated information to be saved.</param>
