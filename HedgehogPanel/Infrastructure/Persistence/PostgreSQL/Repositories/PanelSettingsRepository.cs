@@ -48,4 +48,16 @@ public class PanelSettingsRepository : IPanelSettingsRepository
         cmd.Parameters.Add(new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = (object?)updatedBy ?? DBNull.Value });
         await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync());
     }
+
+    public async Task RemoveAsync(string key)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        using var conn = await _connectionFactory.CreateConnectionAsync();
+        if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
+
+        await using var cmd = new NpgsqlCommand("DELETE FROM panel_settings WHERE key = @key", npgsqlConn);
+        cmd.Parameters.AddWithValue("key", key);
+        await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync());
+    }
 }
