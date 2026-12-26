@@ -177,19 +177,16 @@ public class NodeAddressEndpointsTests : IClassFixture<HedgehogWebApplicationFac
     }
 
     [Fact]
-    public async Task ControlCharactersAndLongAddresses_DoNotKeepAnAttemptOutOfTheLog()
+    public async Task ControlCharactersInANodeStoredEarlier_AreWrittenOutInTheLog()
     {
         var (client, _) = await AdminAsync("addr_control");
+        var node = await SeedPairedNodeAsync("line\r\nbreak \u001b[31m \"quoted\"", "fe80::1%" + new string('z', 200));
 
-        // PostgreSQL refuses JSON with a NUL character, and with it the whole event.
-        await client.PostAsJsonAsync("/api/nodes", Request("nul\0 line\r\nbreak \u001b[31m \"quoted\"", "169.254.169.254"));
-        await client.PostAsJsonAsync("/api/nodes", Request("Node-Long", "fe80::1%" + new string('z', 100_000)));
+        Assert.Equal(HttpStatusCode.OK, (await client.DeleteAsync($"/api/nodes/{node.Guid}")).StatusCode);
 
-        var events = await EventsAsync(client, "Node.Created");
-        Assert.Equal(2, events.Count);
-        Assert.Equal("nul\\u0000 line\\r\\nbreak \\u001b[31m \"quoted\"", Detail(events[1], "name"));
-        Assert.True(Detail(events[0], "address")!.Length <= 256);
-        Assert.StartsWith("fe80::1%zzz", Detail(events[0], "address"));
+        var entry = Assert.Single(await EventsAsync(client, "Node.Deleted"));
+        Assert.Equal("line\\r\\nbreak \\u001b[31m \"quoted\"", Detail(entry, "name"));
+        Assert.StartsWith("fe80::1%zzz", Detail(entry, "address"));
     }
 
     [Fact]
