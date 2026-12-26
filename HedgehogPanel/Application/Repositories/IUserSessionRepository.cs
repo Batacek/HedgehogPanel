@@ -21,10 +21,14 @@ public sealed record StoredSession(DateTimeOffset LastSeenAt, bool Revoked = fal
 public interface IUserSessionRepository
 {
     /// <summary>
-    /// Stores a new session. <paramref name="replaces"/>, the session whose cookie the new one
-    /// takes the place of, ends in the same step: either both happen or neither.
+    /// Stores a new session, provided that its account is still as <paramref name="account"/> says,
+    /// which is what the password was checked against and what the cookie is made for. Otherwise a
+    /// password changed during the sign-in would leave behind a session made with the old one.
+    /// <paramref name="replaces"/>, the session whose cookie the new one takes the place of, ends
+    /// in the same step: either both happen or neither.
     /// </summary>
-    Task StartAsync(NewUserSession session, Guid? replaces = null);
+    /// <returns>False when the account is gone or has changed, and nothing was stored.</returns>
+    Task<bool> StartAsync(NewUserSession session, AccountSessionState account, Guid? replaces = null);
 
     /// <summary>
     /// Ends a session of <paramref name="userId"/> for good. One that has ended already keeps
