@@ -38,9 +38,8 @@ public sealed class DaemonCertificateAuthorityStore : IDaemonCertificateAuthorit
 
     public async Task<DaemonCertificateAuthority> AddAsync(string name, string pem)
     {
-        name = name?.Trim() ?? string.Empty;
-        if (name.Length == 0) throw new ValidationException("A name is required.");
-        if (name.Length > MaxNameLength) throw new ValidationException($"The name must not exceed {MaxNameLength} characters.");
+        name = TextPolicy.Normalize(name) ?? string.Empty;
+        if (TextPolicy.CheckName("Name", name, MaxNameLength) is { } problem) throw new ValidationException(problem);
 
         using var certificate = DaemonKeys.ParseCertificate(pem);
         var fingerprint = DaemonKeys.PinOf(certificate);
