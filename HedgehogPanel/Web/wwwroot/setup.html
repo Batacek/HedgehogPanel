@@ -66,7 +66,8 @@
           </div>
           <div class="field">
             <label for="password" id="lbl-password">Password</label>
-            <input class="input" id="password" name="password" type="password" autocomplete="new-password" required />
+            <input class="input" id="password" name="password" type="password" autocomplete="new-password" aria-describedby="lbl-password-hint" required />
+            <span class="help" id="lbl-password-hint"></span>
           </div>
           <div class="field">
             <label for="confirm" id="lbl-confirm">Repeat password</label>
@@ -108,7 +109,8 @@
         errCode:    'Enter the setup code.',
         errFields:  'Fill in all fields.',
         errMatch:   'The passwords do not match.',
-        errShort:   'The password must be at least 8 characters long.',
+        minLength:  (min) => `Minimum length: ${min}`,
+        errShort:   (min) => `The password is too short. Minimum length: ${min}`,
         errRate:    'Too many attempts. Please wait a moment before trying again.',
         errServer:  'Server error. Please try again.',
         errNet:     'Unable to contact the server.',
@@ -134,7 +136,8 @@
         errCode:    'Zadejte kód pro nastavení.',
         errFields:  'Vyplňte všechna pole.',
         errMatch:   'Hesla se neshodují.',
-        errShort:   'Heslo musí mít alespoň 8 znaků.',
+        minLength:  (min) => `Počet znaků: nejméně ${min}`,
+        errShort:   (min) => `Heslo je příliš krátké. Počet znaků: nejméně ${min}`,
         errRate:    'Příliš mnoho pokusů. Chvíli počkejte a zkuste to znovu.',
         errServer:  'Chyba serveru. Zkuste to prosím znovu.',
         errNet:     'Nelze se spojit se serverem.',
@@ -203,7 +206,11 @@
       function render() {
         if (!status) return;
         if (!status.required) { if ($('done').hidden) window.location.replace('/html/login.html'); return; }
-        if (status.yours) { show('account-form'); return; }
+        if (status.yours) {
+          $('lbl-password-hint').textContent = t().minLength(status.passwordMinLength);
+          show('account-form');
+          return;
+        }
         if (status.inProgressElsewhere) { $('elsewhere').textContent = t().elsewhere; show('elsewhere'); return; }
 
         show('start-form');
@@ -259,8 +266,8 @@
         const username = $('username').value.trim();
         const email = $('email').value.trim();
         const password = $('password').value;
-        if (!username || !email || !password) { showError('account-error', t().errFields); return; }
-        if (password.length < 8) { showError('account-error', t().errShort); return; }
+        if (!username || !email || !password.trim()) { showError('account-error', t().errFields); return; }
+        if (password.length < status.passwordMinLength) { showError('account-error', t().errShort(status.passwordMinLength)); return; }
         if (password !== $('confirm').value) { showError('account-error', t().errMatch); return; }
         try {
           const res = await post('/api/setup/complete', { username, email, password });
