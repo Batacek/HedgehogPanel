@@ -170,10 +170,13 @@ Updating to the version that added `user_sessions` signs everyone out once, beca
 A session lasts at most a fixed time from sign-in, 7 days by default, whatever happens in between. On the sign-in page, people can tick **Stay signed in** to keep the session after the browser closes; otherwise it ends with the browser too. An administrator sets this under **Settings → Sign-in sessions** (`GET`/`PUT /api/admin/settings/sessions`):
 
 - the lifetime, from 1 hour to 90 days;
+- after how many minutes without activity a session ends (`idleTimeoutMinutes`): from 5 minutes to 24 hours, or 0, the default, for never;
 - whether anyone may stay signed in;
 - users and groups who may not, whatever the setting for everyone says (`PUT /api/admin/settings/sessions/users/{username}` or `/groups/{name}` with `{ "allowed": false }`).
 
-Changes apply to existing sessions too: a session older than a shortened lifetime ends, and so does a session that stays signed in for someone who may no longer. Each change is recorded in the audit log. Someone who asks to stay signed in but may not is signed in with a session that ends with the browser. Records of sessions older than the lifetime are deleted every hour.
+Signing out after inactivity applies to sessions without **Stay signed in**. Whoever ticked it asked not to be signed out; to include everyone, do not allow staying signed in, for everyone or for some users and groups. Every request with the session counts as activity, and so does opening another page of the panel; reading a page or filling in a form does not. The panel sends no requests by itself, so a forgotten browser does not keep its session. The panel records when a session was last used about once a minute, so a session ends up to a minute after the time set, never before it. Requests while the database cannot be reached do not count, so an outage longer than the time set can sign people out.
+
+Changes apply to existing sessions too: a session older than a shortened lifetime ends, and so does one unused for longer than the time set, and a session that stays signed in for someone who may no longer. Each change is recorded in the audit log. Someone who asks to stay signed in but may not is signed in with a session that ends with the browser. Records of sessions older than the lifetime are deleted every hour.
 
 Calls to `/api/` by someone who is not signed in get `401`, and calls that need more rights get `403`; neither is redirected to the sign-in page. While the database cannot be reached, reading with a session cookie gives `503` instead, because the panel cannot tell whether the session is still valid.
 
