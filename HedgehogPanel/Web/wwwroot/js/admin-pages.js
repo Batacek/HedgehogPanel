@@ -102,6 +102,8 @@ const AdminUsersPage = () => {
     className: "actions"
   }, /*#__PURE__*/React.createElement(SetPasswordAction, {
     user: u
+  }), /*#__PURE__*/React.createElement(UnlockAction, {
+    user: u
   }), /*#__PURE__*/React.createElement("button", {
     className: "btn ghost sm"
   }, /*#__PURE__*/React.createElement(Icon, {
@@ -304,6 +306,74 @@ const SetPasswordAction = ({
   }), field("set-password-new", t("acct.new_pw"), password, setPassword, true), field("set-password-repeat", t("acct.confirm_pw"), repeated, setRepeated, false), error && h("div", {
     className: "note danger",
     role: "alert"
+  }, error))));
+};
+
+/* The button in a user's row and its dialog: lifts every lock that failed sign-ins put on the
+   username, whatever address or browser they came from. */
+const UnlockAction = ({
+  user
+}) => {
+  const t = useT();
+  const h = React.createElement;
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const [done, setDone] = React.useState(false);
+  const show = () => {
+    setError(null);
+    setDone(false);
+    setOpen(true);
+  };
+  const close = () => setOpen(false);
+  const unlock = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await window.__hh_api(`/api/admin/users/${encodeURIComponent(user.username)}/unlock`, {
+      method: "POST",
+      body: "{}"
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (res && res.ok) setDone(true);else setError(data.error || t("admin.users.unlock.failed"));
+  };
+  return h(React.Fragment, null, h("button", {
+    className: "btn ghost sm",
+    title: t("admin.users.unlock"),
+    "aria-label": t("admin.users.unlock") + ": " + user.username,
+    onClick: show
+  }, h(Icon, {
+    name: "lock",
+    size: 12
+  })), h(Modal, {
+    open,
+    onClose: close,
+    title: t("admin.users.unlock") + ": " + user.username,
+    footer: h(React.Fragment, null, h("button", {
+      className: "btn",
+      type: "button",
+      onClick: close
+    }, t(done ? "btn.close" : "btn.cancel")), !done && h("button", {
+      className: "btn primary",
+      type: "button",
+      disabled: busy,
+      onClick: unlock
+    }, t("admin.users.unlock")))
+  }, done ? h("div", {
+    className: "note success",
+    role: "status"
+  }, t("admin.users.unlock.done")) : h(React.Fragment, null, h("p", {
+    style: {
+      margin: 0,
+      fontSize: 13
+    }
+  }, t("admin.users.unlock.h")), error && h("div", {
+    className: "note danger",
+    role: "alert",
+    style: {
+      marginTop: 12
+    }
   }, error))));
 };
 
@@ -744,7 +814,7 @@ const AdminPermissionsPage = () => {
    usernames come from clients as they were — so it is only ever rendered as text. */
 const AUDIT_CATEGORIES = {
   all: null,
-  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.Login.RateLimited"],
+  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.AddressRemembered", "User.Login.RateLimited"],
   security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.EventsSuppressed", "Session.Revoked"],
   admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.PasswordSet", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Security.PasswordSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
   system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
@@ -759,6 +829,7 @@ const AUDIT_DECORATION = {
   "User.Deleted": { ico: "trash", tone: "danger" },
   "User.Unlocked": { ico: "check", tone: "ok" },
   "User.PasswordChanged": { ico: "key", tone: "ok" },
+  "User.AddressRemembered": { ico: "globe", tone: "default" },
   "User.PasswordSet": { ico: "key", tone: "warn" },
   "User.StaySignedInChanged": { ico: "key", tone: "default" },
   "Group.StaySignedInChanged": { ico: "users", tone: "default" },
@@ -1155,8 +1226,6 @@ const AdminSettingsPage = ({
   const [palette, setPalette] = React.useState(defaults.palette);
   const [defaultLang, setDefaultLang] = React.useState(defaults.lang);
   const [saved, setSaved] = React.useState(false);
-  const [maxFails, setMaxFails] = React.useState("5");
-  const [lockMinutes, setLockMinutes] = React.useState("5");
   const [retentionDays, setRetentionDays] = React.useState("365");
   const [retentionBounds, setRetentionBounds] = React.useState({
     min: 30,
@@ -1165,13 +1234,6 @@ const AdminSettingsPage = ({
   const [saveError, setSaveError] = React.useState("");
 
   React.useEffect(() => {
-    fetch("/api/admin/settings/lockout", {
-      credentials: "same-origin"
-    }).then(r => r.ok ? r.json() : null).then(d => {
-      if (!d) return;
-      setMaxFails(String(d.maxFailedAttempts));
-      setLockMinutes(String(d.lockoutMinutes));
-    }).catch(() => {});
     fetch("/api/admin/settings/audit", {
       credentials: "same-origin"
     }).then(r => r.ok ? r.json() : null).then(d => {
@@ -1202,10 +1264,6 @@ const AdminSettingsPage = ({
     });
     const problems = [];
     try {
-      await put("/api/admin/settings/lockout", {
-        maxFailedAttempts: parseInt(maxFails, 10) || 5,
-        lockoutMinutes: parseInt(lockMinutes, 10) || 5
-      });
       const days = parseInt(retentionDays, 10);
       const audit = await put("/api/admin/settings/audit", {
         retentionDays: Number.isFinite(days) ? days : null
@@ -1344,45 +1402,6 @@ const AdminSettingsPage = ({
       marginTop: 0,
       fontSize: 15
     }
-  }, t("admin.settings.lockout")), /*#__PURE__*/React.createElement("p", {
-    style: {
-      color: "var(--text-mute)",
-      fontSize: 12.5,
-      marginTop: -4
-    }
-  }, t("admin.settings.lockout.h")), /*#__PURE__*/React.createElement("div", {
-    className: "form-grid",
-    style: {
-      marginTop: 12
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("admin.settings.max_fails")), /*#__PURE__*/React.createElement("input", {
-    className: "input",
-    type: "number",
-    min: "1",
-    max: "100",
-    value: maxFails,
-    onChange: e => setMaxFails(e.target.value)
-  })), /*#__PURE__*/React.createElement("div", {
-    className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("admin.settings.lock_minutes")), /*#__PURE__*/React.createElement("input", {
-    className: "input",
-    type: "number",
-    min: "1",
-    max: "1440",
-    value: lockMinutes,
-    onChange: e => setLockMinutes(e.target.value)
-  })))), /*#__PURE__*/React.createElement("div", {
-    className: "card",
-    style: {
-      marginBottom: 16
-    }
-  }, /*#__PURE__*/React.createElement("h3", {
-    style: {
-      marginTop: 0,
-      fontSize: 15
-    }
   }, t("admin.settings.audit")), /*#__PURE__*/React.createElement("p", {
     style: {
       color: "var(--text-mute)",
@@ -1434,7 +1453,187 @@ const AdminSettingsPage = ({
   }), t("admin.settings.saved")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     onClick: save
-  }, t("btn.save"))), /*#__PURE__*/React.createElement(PasswordSettingsCard, null), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+  }, t("btn.save"))), /*#__PURE__*/React.createElement(LockoutSettingsCard, null), /*#__PURE__*/React.createElement(PasswordSettingsCard, null), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+};
+
+/* What happens after failed sign-ins. Saved on its own, and only what was changed: a value that is
+   not set here keeps following the configuration. */
+const LockoutSettingsCard = () => {
+  const t = useT();
+  const h = React.createElement;
+  const [settings, setSettings] = React.useState(null);
+  const [form, setForm] = React.useState({});
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState(null);
+  const apply = d => {
+    setSettings(d);
+    /* What is typed is text; everything else stays as it is. */
+    setForm(Object.fromEntries(Object.keys(d.defaults).map(k => [k, typeof d[k] === "number" ? String(d[k]) : d[k]])));
+  };
+  React.useEffect(() => {
+    window.__hh_api("/api/admin/settings/lockout").then(r => r.ok ? r.json() : null).then(d => d && apply(d)).catch(() => {});
+  }, []);
+  if (!settings) return null;
+  const set = (k, v) => setForm(f => ({
+    ...f,
+    [k]: v
+  }));
+  const changes = {};
+  Object.keys(settings.defaults).forEach(k => {
+    const number = typeof settings[k] === "number";
+    const value = number ? form[k].trim() === "" ? null : Number(form[k]) : form[k];
+    if (value !== settings[k]) changes[k] = value;
+  });
+  const save = async body => {
+    if (busy) return;
+    setBusy(true);
+    setNote(null);
+    const res = await window.__hh_api("/api/admin/settings/lockout", {
+      method: "PUT",
+      body: JSON.stringify(body)
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (res && res.ok) apply(data);
+    setNote(res && res.ok ? {
+      tone: "success",
+      text: t("admin.settings.saved")
+    } : {
+      tone: "danger",
+      text: data.error || t("admin.settings.save_failed")
+    });
+  };
+  const submit = e => {
+    e.preventDefault();
+    save(changes);
+  };
+  const number = (k, disabled) => {
+    const bounds = settings.bounds[k];
+    return h("div", {
+      className: "field",
+      key: k
+    }, h("label", {
+      htmlFor: "lockout-" + k
+    }, t("admin.lockout." + k)), h("input", {
+      className: "input",
+      id: "lockout-" + k,
+      type: "number",
+      min: String(bounds.min),
+      max: String(bounds.max),
+      required: true,
+      disabled,
+      value: form[k],
+      onChange: e => set(k, e.target.value)
+    }), h("span", {
+      className: "help"
+    }, t("admin.lockout.range").replace("{min}", bounds.min).replace("{max}", bounds.max).replace("{default}", settings.defaults[k])));
+  };
+  const check = k => h("label", {
+    className: "check"
+  }, h("input", {
+    type: "checkbox",
+    id: "lockout-" + k,
+    checked: form[k],
+    onChange: e => set(k, e.target.checked)
+  }), h("span", null, t("admin.lockout." + k)));
+  const section = (title, text, ...children) => h("div", {
+    style: {
+      marginTop: 18
+    }
+  }, h("h4", {
+    style: {
+      fontSize: 13.5,
+      margin: "0 0 4px"
+    }
+  }, t(title)), text && h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      margin: "0 0 10px"
+    }
+  }, t(text)), ...children);
+  const grid = (...children) => h("div", {
+    className: "form-grid",
+    style: {
+      marginTop: 10
+    }
+  }, ...children);
+  const delays = form.mode === "delay";
+  return h("div", {
+    className: "card",
+    style: {
+      marginTop: 16
+    }
+  }, h("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("admin.lockout.title")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.lockout.h")), h("form", {
+    onSubmit: submit
+  }, grid(h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "lockout-mode"
+  }, t("admin.lockout.mode")), h("select", {
+    className: "select",
+    id: "lockout-mode",
+    value: form.mode,
+    onChange: e => set("mode", e.target.value)
+  }, h("option", {
+    value: "lock"
+  }, t("admin.lockout.mode.lock")), h("option", {
+    value: "delay"
+  }, t("admin.lockout.mode.delay"))), h("span", {
+    className: "help"
+  }, t(delays ? "admin.lockout.mode.delay.h" : "admin.lockout.mode.lock.h"))), number("windowMinutes")), delays && grid(number("delaySeconds"), number("maxDelaySeconds")), section("admin.lockout.address", "admin.lockout.address.h", grid(number("maxFailedAttempts"), !delays && number("lockoutMinutes"))), section("admin.lockout.account", "admin.lockout.account.h", check("accountLimitEnabled"), form.accountLimitEnabled ? grid(number("accountMaxFailedAttempts"), !delays && number("accountLockoutMinutes")) : h("div", {
+    className: "note warn",
+    role: "status",
+    style: {
+      marginTop: 10
+    }
+  }, t("admin.lockout.account.off"))), section("admin.lockout.known", "admin.lockout.known.h", check("trustKnownAddresses"), h("p", {
+    className: "help",
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12,
+      margin: "4px 0 0"
+    }
+  }, t("admin.lockout.trustKnownAddresses.h")), grid(number("knownAddressDays", !form.trustKnownAddresses)), h("div", {
+    style: {
+      marginTop: 14
+    }
+  }, check("trustDevices")), grid(number("deviceDays", !form.trustDevices), number("deviceMaxFailedAttempts", !form.trustDevices), number("deviceLockoutMinutes", !form.trustDevices))), note && h("div", {
+    className: "note " + note.tone,
+    role: note.tone === "danger" ? "alert" : "status",
+    style: {
+      marginTop: 12
+    }
+  }, note.text), h("div", {
+    style: {
+      display: "flex",
+      justifyContent: "flex-end",
+      gap: 10,
+      marginTop: 12
+    }
+  }, !settings.isDefault && h("button", {
+    className: "btn",
+    type: "button",
+    disabled: busy,
+    onClick: () => save({
+      useDefault: true
+    })
+  }, t("admin.lockout.reset")), h("button", {
+    className: "btn primary",
+    type: "submit",
+    disabled: busy || Object.keys(changes).length === 0
+  }, t("btn.save")))));
 };
 
 /* The shortest password that can be set. Saved on its own, like the sessions below. */
