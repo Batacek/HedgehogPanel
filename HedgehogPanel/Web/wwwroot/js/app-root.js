@@ -119,6 +119,12 @@ const App = () => {
     firstHashSync.current = false;
   }, [page, serverId]);
 
+  /* Most pages are drawn from data loaded before, without a request. Asking who is signed in on
+     every change of page counts as using the session, and finds out when it is over. */
+  React.useEffect(() => {
+    if (dataLoaded) window.__hh_api("/api/me").catch(() => {});
+  }, [page, serverId]);
+
   /* Back / forward buttons and manual hash edits drive the page state. */
   React.useEffect(() => {
     const sync = () => {
