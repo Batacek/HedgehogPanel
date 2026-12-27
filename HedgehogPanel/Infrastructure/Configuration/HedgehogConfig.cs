@@ -166,6 +166,77 @@ public class SecurityConfig
     public RateLimitConfig RateLimit { get; set; } = new();
     public CorsConfig Cors { get; set; } = new();
     public PasswordConfig Passwords { get; set; } = new();
+
+    /// <summary>What happens after failed sign-ins. An administrator can change each value in the panel.</summary>
+    public LockoutConfig Lockout { get; set; } = new();
+}
+
+/// <summary>What happens to somebody who keeps failing to sign in.</summary>
+public enum LockoutMode
+{
+    /// <summary>Too many failures lock the account for a fixed time.</summary>
+    Lock,
+
+    /// <summary>Each further failure means a longer wait before the next attempt.</summary>
+    Delay
+}
+
+/// <summary>
+/// What happens after failed sign-ins. They are counted for the username and the address they
+/// come from, and for the username alone. <see cref="HedgehogPanel.Application.Services.LockoutSettings"/>
+/// has the bounds. A copy that is in use is never changed; <c>with</c> makes another one.
+/// </summary>
+public sealed record LockoutConfig
+{
+    public LockoutMode Mode { get; set; } = LockoutMode.Lock;
+
+    /// <summary>How long a failed sign-in counts.</summary>
+    public int WindowMinutes { get; set; } = 15;
+
+    /// <summary>Failures from one address after which the account is locked, or attempts slowed down, for that address.</summary>
+    public int MaxFailedAttempts { get; set; } = 5;
+
+    /// <summary>How long an account stays locked for one address.</summary>
+    public int LockoutMinutes { get; set; } = 5;
+
+    /// <summary>
+    /// Whether failures from all addresses together count too. Without it, somebody with many
+    /// addresses can go on guessing the password of one account from each of them.
+    /// </summary>
+    public bool AccountLimitEnabled { get; set; } = true;
+
+    /// <summary>Failures from all addresses together after which the account is locked, or slowed down, for all of them.</summary>
+    public int AccountMaxFailedAttempts { get; set; } = 15;
+
+    /// <summary>How long an account stays locked for all addresses.</summary>
+    public int AccountLockoutMinutes { get; set; } = 15;
+
+    /// <summary>With <see cref="LockoutMode.Delay"/>, the first wait. It doubles with each further failure.</summary>
+    public int DelaySeconds { get; set; } = 2;
+
+    /// <summary>With <see cref="LockoutMode.Delay"/>, the longest wait.</summary>
+    public int MaxDelaySeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Whether an address the account signed in from is left alone by the limit for all addresses.
+    /// Everybody behind the same address gets this, so it is of little use where strangers share one.
+    /// </summary>
+    public bool TrustKnownAddresses { get; set; } = true;
+
+    /// <summary>How long an address stays known, counted from the last sign-in from it.</summary>
+    public int KnownAddressDays { get; set; } = 30;
+
+    /// <summary>Whether a browser the account signed in from is left alone by the limit for all addresses. It gets a cookie for that.</summary>
+    public bool TrustDevices { get; set; } = true;
+
+    /// <summary>How long a browser stays known, counted from the last sign-in in it.</summary>
+    public int DeviceDays { get; set; } = 90;
+
+    /// <summary>Failures after which a known browser counts as an unknown one.</summary>
+    public int DeviceMaxFailedAttempts { get; set; } = 5;
+
+    /// <summary>For how long it does.</summary>
+    public int DeviceLockoutMinutes { get; set; } = 15;
 }
 
 public class PasswordConfig
