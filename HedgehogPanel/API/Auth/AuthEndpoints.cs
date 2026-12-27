@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
@@ -28,7 +29,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IUserSessionRepository sessions, IDataProvider dataProvider, HedgehogConfig config) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IUserSessionRepository sessions, TrustedClients trustedClients, IDataProvider dataProvider, IPanelSettings settings, HedgehogConfig config) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -52,12 +53,14 @@ public static class AuthEndpoints
                 }
             }
 
-            // Check lockout before authenticating
-            if (await lockoutSvc.IsAccountLockedAsync(username, client))
+            // The attempt counts from here on, before the password is checked, and is taken back at the
+            // end unless the password was wrong.
+            var slowsDown = settings.Lockout.Mode == LockoutMode.Delay;
+            var trust = await trustedClients.FindAsync(ctx, username, client);
+            using var attempt = lockoutSvc.TryBegin(username, client, trust.KnownAddress, trust.Device, out var refusedFor);
+            if (attempt is null)
             {
-                var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, client);
-                var mmss = remaining.HasValue ? FormatTime(remaining.Value) : null;
-                Logger.Warning("Login attempt while locked out. User={Username}, IP={IP}, Remaining={Remaining}", username, ip, mmss ?? "unknown");
+                Logger.Warning("Login attempt while locked out. User={Username}, IP={IP}, Remaining={Remaining}", username, ip, FormatTime(refusedFor));
 
                 await Logger.LogSecurityEventAsync(new SecurityEvent(
                     "User.Login.Blocked",
@@ -66,10 +69,12 @@ public static class AuthEndpoints
                     ip,
                     ctx.Request.Headers["User-Agent"],
                     false,
-                    new { username, reason = "Account locked" }
+                    new { username, reason = slowsDown ? "Too soon after failed attempts" : "Account locked" }
                 ));
 
-                return Results.Json(new { error = "Account is temporarily locked due to multiple failed login attempts.", lockoutTimeRemaining = mmss }, statusCode: 423);
+                return Wait(ctx, slowsDown
+                    ? "Too many failed login attempts. Please wait before you try again."
+                    : "Account is temporarily locked due to multiple failed login attempts.", refusedFor, slowsDown);
             }
 
             try
@@ -90,7 +95,6 @@ public static class AuthEndpoints
 
                 // A session lasts the lifetime set in the panel from now; it outlives the browser only
                 // when the user asked to stay signed in and may.
-                var settings = ctx.RequestServices.GetRequiredService<IPanelSettings>();
                 var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, state);
 
                 // Stored before the cookie is made: if that fails, nobody is signed in. A session
@@ -109,7 +113,8 @@ public static class AuthEndpoints
                     state, session, settings);
 
                 // Reset failed attempts after success
-                await lockoutSvc.ResetFailedAttemptsAsync(username, client);
+                attempt.Succeed();
+                await trustedClients.RememberAsync(ctx, state, client);
                 Logger.Information("User {Username} authenticated successfully from {IP}.", username, ip);
 
                 await Logger.LogSecurityEventAsync(new SecurityEvent(
@@ -140,13 +145,12 @@ public static class AuthEndpoints
                     new { username, failureReason = "Invalid credentials", authMethod = "password" }
                 ));
 
-                await lockoutSvc.RecordFailedAttemptAsync(username, client);
                 // If now locked, return 423 with remaining
-                if (await lockoutSvc.IsAccountLockedAsync(username, client))
+                if (await attempt.FailAsync() is { } wait)
                 {
-                    var remaining = await lockoutSvc.GetLockoutTimeRemainingAsync(username, client);
-                    var mmss = remaining.HasValue ? FormatTime(remaining.Value) : null;
-                    return Results.Json(new { error = "Account locked due to too many failed attempts.", lockoutTimeRemaining = mmss }, statusCode: 423);
+                    return Wait(ctx, slowsDown
+                        ? "Invalid username or password. Please wait before you try again."
+                        : "Account locked due to too many failed attempts.", wait, slowsDown);
                 }
                 // Otherwise standard unauthorized
                 return Results.Json(new { error = "Invalid username or password.", lockoutTimeRemaining = (string?)null }, statusCode: 401);
@@ -232,9 +236,21 @@ public static class AuthEndpoints
         }
     }
 
+    /// <summary>
+    /// Refuses a sign-in until <paramref name="wait"/> has passed. The request itself is answered at
+    /// once; requests held open would be a way to use up the server.
+    /// </summary>
+    private static IResult Wait(HttpContext ctx, string error, TimeSpan wait, bool slowedDown)
+    {
+        ctx.Response.Headers.RetryAfter = Math.Ceiling(wait.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
+        return Results.Json(new { error, lockoutTimeRemaining = FormatTime(wait), slowedDown }, statusCode: 423);
+    }
+
     private static string FormatTime(TimeSpan span)
     {
         if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        // Whole seconds, and never too few: an attempt before the time is over would be refused again.
+        span = TimeSpan.FromSeconds(Math.Ceiling(span.TotalSeconds));
         return $"{(int)span.TotalMinutes:00}:{span.Seconds:00}";
     }
 
