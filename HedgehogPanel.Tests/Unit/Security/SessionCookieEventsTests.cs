@@ -408,6 +408,53 @@ public class SessionCookieEventsTests
     }
 
     [Theory]
+    // Whether it is required, whether the account is in the admin group and has it on: only one of these loses the role.
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, true, true, true)]
+    public async Task AnAdministratorWithoutTwoFactorAuthentication_HasNoRights_WhileItIsRequired(bool required, bool admin, bool on, bool hasRole)
+    {
+        var state = Admin with { IsAdmin = admin, TwoFactorId = on ? Guid.NewGuid() : null };
+        Current(state);
+        _settings.SetupGet(s => s.TwoFactorRequiredForAdmins).Returns(required);
+
+        // The cookie says that the account is in the admin group, whatever else is true.
+        var context = await ValidateAsync([.. SignedInAs(state), new Claim(ClaimTypes.Role, "Admin"), new Claim("username", "alice")]);
+
+        AssertKept(context);
+        Assert.Equal(hasRole, context.Principal!.IsInRole("Admin"));
+        Assert.Equal(!hasRole, context.Principal.HasClaim(AdministratorRights.WithheldClaimType, "true"));
+        // Everything else stays, and so does the cookie, or the rights would not come back.
+        Assert.True(context.Principal.Identity!.IsAuthenticated);
+        Assert.Equal("alice", context.Principal.FindFirst("username")?.Value);
+        Assert.Equal(SessionId.ToString(), context.Principal.FindFirst(SessionPolicy.IdClaimType)?.Value);
+        Assert.False(context.ShouldRenew);
+    }
+
+    [Fact]
+    public async Task SomebodyWhoIsNoAdministrator_IsNotToldThatRightsAreWithheld()
+    {
+        var user = Admin with { IsAdmin = false };
+        Current(user);
+        _settings.SetupGet(s => s.TwoFactorRequiredForAdmins).Returns(true);
+
+        var context = await ValidateAsync(SignedInAs(user));
+
+        AssertKept(context);
+        Assert.False(context.Principal!.HasClaim(c => c.Type == AdministratorRights.WithheldClaimType));
+    }
+
+    [Fact]
+    public async Task ASessionFromBeforeTwoFactorAuthenticationWasTurnedOnOrOff_IsEnded()
+    {
+        Current(Admin with { TwoFactorId = Guid.NewGuid() });
+
+        AssertEnded(await ValidateAsync(SignedInAs(Admin)));
+        AssertRevoked("account changed");
+    }
+
+    [Theory]
     [InlineData("/api/me", StatusCodes.Status401Unauthorized)]
     [InlineData("/API/me", StatusCodes.Status401Unauthorized)]
     [InlineData("/html/index.html", StatusCodes.Status302Found)]
