@@ -223,7 +223,7 @@ window.__hh_load_data = async () => {
       middlename: u.middleName || "",
       lastname: u.lastName || "",
       isAdmin: u.isAdmin,
-      group: u.highestPriorityGroup || "default",
+      group: u.highestPriorityGroup || null,
       createdAt: new Date()
     }));
   } else if (CURRENT_USER) {
