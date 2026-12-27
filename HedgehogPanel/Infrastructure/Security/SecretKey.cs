@@ -50,7 +50,7 @@ public sealed class SecretKey
         {
             throw new InvalidOperationException(
                 $"The secret key file '{_file}' is empty. Restore it from a backup, or delete it if no daemon " +
-                "has been paired since it was created.");
+                "has been paired and nobody has turned two-factor authentication on since it was created.");
         }
 
         _key = Decode(contents, _file);
