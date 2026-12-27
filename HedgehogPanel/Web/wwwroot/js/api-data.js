@@ -232,6 +232,7 @@ window.__hh_load_data = async () => {
       middlename: u.middleName || "",
       lastname: u.lastName || "",
       isAdmin: u.isAdmin,
+      twoFactor: u.twoFactor,
       group: u.highestPriorityGroup || null,
       createdAt: new Date()
     }));
