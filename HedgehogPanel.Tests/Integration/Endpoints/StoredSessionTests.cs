@@ -392,6 +392,48 @@ public class SessionDatabaseFailureTests : IClassFixture<FailingDatabaseWebAppli
     }
 
     [Fact]
+    public async Task WithAnIdleTimeout_AnOutageEndsNoSession_AndBringsNoneBack()
+    {
+        await _db.CleanDatabaseAsync();
+        try
+        {
+            var user = await EndpointTestSupport.SeedUserAsync(_db.ConnectionString, "down_idle");
+            await _factory.Services.GetRequiredService<IPanelSettings>().SetSessionSettingsAsync(168, true, null, 15);
+            Task LastSeenAsync(int minutesAgo) => Sessions.ExecuteAsync(_db.ConnectionString,
+                "UPDATE user_sessions SET last_seen_at = now() - make_interval(mins => @ago)", ("ago", minutesAgo));
+            var cookie = Sessions.CookieOf((await Sessions.SignInAsync(_factory, user.Username, staySignedIn: false)).SetCookie);
+
+            _factory.DatabaseIsDown = true;
+            var during = await SessionRequests.SendAsync(_factory, HttpMethod.Get, SessionRequests.Me, cookie);
+            _factory.DatabaseIsDown = false;
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, during.StatusCode);
+            Assert.False(SessionRequests.DropsTheCookie(during));
+            Assert.Equal(HttpStatusCode.OK, await Sessions.GetAsync(_factory, SessionRequests.Me, cookie));
+
+            // Used while that cannot be written: the panel knows better than the database.
+            await LastSeenAsync(10);
+            _factory.SessionsCannotBeWritten = true;
+            Assert.Equal(HttpStatusCode.OK, await Sessions.GetAsync(_factory, SessionRequests.Me, cookie));
+            await LastSeenAsync(20);
+            Assert.Equal(HttpStatusCode.OK, await Sessions.GetAsync(_factory, SessionRequests.Me, cookie));
+            _factory.SessionsCannotBeWritten = false;
+
+            // A request that could not be checked is not a use of the session, which was idle for too long already.
+            var idle = Sessions.CookieOf((await Sessions.SignInAsync(_factory, user.Username, staySignedIn: false)).SetCookie);
+            await LastSeenAsync(20);
+            _factory.DatabaseIsDown = true;
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await Sessions.GetAsync(_factory, SessionRequests.Me, idle));
+            _factory.DatabaseIsDown = false;
+            Assert.Equal(HttpStatusCode.Unauthorized, await Sessions.GetAsync(_factory, SessionRequests.Me, idle));
+        }
+        finally
+        {
+            Dispose();
+            await Sessions.ResetAsync(_db.ConnectionString, _factory);
+        }
+    }
+
+    [Fact]
     public async Task ASignOutThatFails_SaysSo_AndCanBeTriedAgain()
     {
         var cookie = await SignInAsync("down_logout");
