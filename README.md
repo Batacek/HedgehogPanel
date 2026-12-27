@@ -64,7 +64,7 @@ With `compose.yaml`, a proxy on the host reaches the panel from the gateway of t
 
 ### Passwords only over HTTPS
 
-Outside Development, the panel does not take passwords over plain HTTP, where anyone on the way could read them. It answers `403` with the title *HTTPS required* instead of the sign-in and setup pages, and refuses the requests that sign in, set the panel up, create a user or change a password. Everything else, including sessions that already exist, goes on working.
+Outside Development, the panel does not take passwords over plain HTTP, where anyone on the way could read them. It answers `403` with the title *HTTPS required* instead of the sign-in and setup pages, and `403` with `"httpsRequired": true` to the requests that sign in, set the panel up, create a user or change a password. Everything else, including sessions that already exist, goes on working.
 
 If people see this page although their address starts with `https://`, the panel does not learn about the HTTPS from the proxy. The panel's log says which host was asked for, the address the request came from, and which of these it is:
 
