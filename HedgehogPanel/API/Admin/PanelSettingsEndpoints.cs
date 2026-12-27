@@ -123,6 +123,28 @@ public static class PanelSettingsEndpoints
             return Results.Ok(PasswordsView(settings));
         });
 
+        group.MapGet("/two-factor", async (HttpContext ctx, IPanelSettings settings, IAccountRepository accounts) =>
+            Results.Ok(await TwoFactorViewAsync(ctx, settings, accounts)));
+
+        group.MapPut("/two-factor", async (HttpContext ctx, TwoFactorSettingsRequest? request, IPanelSettings settings, IAccountRepository accounts) =>
+        {
+            if (request?.RequiredForAdmins is not bool required)
+                return Results.BadRequest(new { error = "requiredForAdmins is required." });
+
+            // Whoever turns it on would otherwise lose the rights to turn it off again.
+            if (required && !await HasTwoFactorAsync(ctx, accounts))
+                return Results.BadRequest(new { error = "Turn on two-factor authentication for your own account first.", failure = "TwoFactorNeeded" });
+
+            var before = settings.TwoFactorRequiredForAdmins;
+            await settings.SetTwoFactorRequiredForAdminsAsync(required, Actor(ctx));
+            if (before != required)
+            {
+                Logger.Warning("Two-factor authentication is {Required} for administrators.", required ? "now required" : "no longer required");
+                await AuditAsync(ctx, "Security.TwoFactorSettingsUpdated", new { from = before, to = required });
+            }
+            return Results.Ok(await TwoFactorViewAsync(ctx, settings, accounts));
+        });
+
         group.MapGet("/lockout", (IPanelSettings settings) => Results.Ok(LockoutView(settings)));
 
         // Takes any of the settings by name; the others stay as they are.
@@ -238,6 +260,16 @@ public static class PanelSettingsEndpoints
         shortMinLength = PanelSettings.ShortPasswordMinLength
     };
 
+    private static async System.Threading.Tasks.Task<object> TwoFactorViewAsync(HttpContext ctx, IPanelSettings settings, IAccountRepository accounts) => new
+    {
+        requiredForAdmins = settings.TwoFactorRequiredForAdmins,
+        // Whether whoever asks may require it.
+        ownIsOn = await HasTwoFactorAsync(ctx, accounts)
+    };
+
+    private static async System.Threading.Tasks.Task<bool> HasTwoFactorAsync(HttpContext ctx, IAccountRepository accounts) =>
+        Actor(ctx) is { } actor && await accounts.GetSessionStateAsync(actor) is { TwoFactorId: not null };
+
     private static Dictionary<string, object> LockoutView(IPanelSettings settings)
     {
         var view = LockoutSettings.All.ToDictionary(s => s.Name, s => Shown(s, settings.Lockout));
@@ -266,4 +298,5 @@ public static class PanelSettingsEndpoints
     public record SessionSettingsRequest(int? LifetimeHours, bool? StaySignedInAllowed, int? IdleTimeoutMinutes = null);
     public record PasswordSettingsRequest(int? MinLength, bool? UseDefault);
     public record StaySignedInRequest(bool? Allowed);
+    public record TwoFactorSettingsRequest(bool? RequiredForAdmins);
 }
