@@ -11,8 +11,8 @@ using Microsoft.AspNetCore.Http;
 namespace HedgehogPanel.API.Auth;
 
 /// <summary>
-/// The session a browser gets and its cookie, made the same way whether somebody signs in or
-/// changes their own password.
+/// The session a browser gets and its cookie, made the same way whether somebody signs in, changes
+/// their own password or turns two-factor authentication on or off.
 /// </summary>
 internal static class SessionCookie
 {
@@ -44,10 +44,11 @@ internal static class SessionCookie
             new Claim(SessionPolicy.PersistentClaimType, session.Persistent ? "true" : "false")
         };
 
-        // The role comes from the same state as the stamp, so the two always agree.
+        // The role comes from the same state as the stamp, so the two always agree. Whether it counts
+        // is decided on every request, see AdministratorRights.
         if (account.IsAdmin)
         {
-            claims.Add(new Claim(ClaimTypes.Role, "Admin"));
+            claims.Add(new Claim(ClaimTypes.Role, AdministratorRights.Role));
         }
 
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
