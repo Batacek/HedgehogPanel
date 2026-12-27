@@ -30,9 +30,13 @@ public class PasswordWebApplicationFactory : HedgehogWebApplicationFactory
 
     private static int _clients;
     private int _longestPassword;
+    private int _passwordsChecked;
 
     /// <summary>Runs after every check of a password, with the password and the outcome.</summary>
     public Action<string, PasswordCheck>? AfterCheck { get; set; }
+
+    /// <summary>How many passwords were checked, those for names without an account included.</summary>
+    public int PasswordsChecked => Volatile.Read(ref _passwordsChecked);
 
     /// <summary>The length of the longest password that was ever hashed or checked.</summary>
     public int LongestPassword => Volatile.Read(ref _longestPassword);
@@ -108,6 +112,7 @@ public class PasswordWebApplicationFactory : HedgehogWebApplicationFactory
         public PasswordCheck Verify(string password, string storedHash)
         {
             Note(password);
+            Interlocked.Increment(ref state._passwordsChecked);
             var check = inner.Verify(password, storedHash);
             state.AfterCheck?.Invoke(password, check);
             return check;
@@ -116,6 +121,7 @@ public class PasswordWebApplicationFactory : HedgehogWebApplicationFactory
         public void VerifyAgainstDummy(string password)
         {
             Note(password);
+            Interlocked.Increment(ref state._passwordsChecked);
             inner.VerifyAgainstDummy(password);
         }
 
