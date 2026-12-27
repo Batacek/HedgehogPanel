@@ -70,10 +70,11 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
     {
         const string session = "__Host-HedgehogAuth";
         const string antiforgery = "__Host-HedgehogCsrf";
+        const string device = "__Host-HedgehogDevice";
 
         var browser = await SetUpSignInAndSignOutAsync(_production, scheme, session, antiforgery);
 
-        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery }.Order(StringComparer.Ordinal),
+        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device }.Order(StringComparer.Ordinal),
             browser.Received.Select(c => c.Name.Value!).Distinct().Order(StringComparer.Ordinal));
         Assert.All(browser.Received, c => Assert.True(c.Secure, $"Not Secure: {c}"));
         foreach (var cookie in browser.Received.Where(c => c.Name.StartsWith("__Host-", StringComparison.Ordinal)))
@@ -86,6 +87,7 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         }
         AssertScriptsCanReadTheToken(browser);
         AssertReservation(browser);
+        AssertDevice(browser, device, _production);
     }
 
     [Fact]
@@ -93,15 +95,17 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
     {
         const string session = "HedgehogAuth";
         const string antiforgery = "HedgehogCsrf";
+        const string device = "HedgehogDevice";
 
         var browser = await SetUpSignInAndSignOutAsync(_development, "http", session, antiforgery);
 
-        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery }.Order(StringComparer.Ordinal),
+        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device }.Order(StringComparer.Ordinal),
             browser.Received.Select(c => c.Name.Value!).Distinct().Order(StringComparer.Ordinal));
         Assert.All(browser.Received, c => Assert.False(c.Secure, $"Secure: {c}"));
         Assert.All(browser.Received.Where(c => c.Name == session || c.Name == antiforgery), c => Assert.True(c.HttpOnly));
         AssertScriptsCanReadTheToken(browser);
         AssertReservation(browser);
+        AssertDevice(browser, device, _development);
     }
 
     [Fact]
@@ -138,6 +142,17 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         Assert.True(cookies[0].HttpOnly);
         Assert.Equal(SameSiteMode.Strict, cookies[0].SameSite);
         Assert.True(IsDeletion(cookies[1]));
+    }
+
+    private static void AssertDevice(Browser browser, string name, CookiesWebApplicationFactory factory)
+    {
+        // Set when signing in. Signing out leaves it: the browser is still one the account knows.
+        var cookie = Assert.Single(browser.Received, c => c.Name == name);
+        Assert.True(cookie.HttpOnly);
+        Assert.Equal(SameSiteMode.Strict, cookie.SameSite);
+        Assert.Equal("/", cookie.Path.Value);
+        Assert.False(cookie.Domain.HasValue);
+        Assert.Equal(factory.Time.GetUtcNow().AddDays(90), cookie.Expires);
     }
 
     private static bool IsDeletion(SetCookieHeaderValue cookie) => cookie.Expires <= DateTimeOffset.UnixEpoch;
