@@ -52,6 +52,9 @@ DROP TABLE IF EXISTS local_id_cursors CASCADE;
 DROP TABLE IF EXISTS panel_settings CASCADE;
 DROP TABLE IF EXISTS user_sessions CASCADE;
 DROP TABLE IF EXISTS user_known_addresses CASCADE;
+DROP TABLE IF EXISTS user_totp CASCADE;
+DROP TABLE IF EXISTS user_recovery_codes CASCADE;
+DROP TABLE IF EXISTS user_wrong_codes CASCADE;
 */
 
 -- Users
@@ -326,6 +329,34 @@ CREATE TABLE user_known_addresses (
 );
 CREATE INDEX idx_user_known_addresses_last ON user_known_addresses(last_signed_in_at);
 
+-- Two-factor authentication with an authenticator app: a row for each account that has it on.
+CREATE TABLE user_totp (
+                       user_uuid UUID PRIMARY KEY REFERENCES users(uuid) ON DELETE CASCADE,
+                       uuid UUID NOT NULL, -- another one each time it is turned on, so what depended on the last time ends
+                       secret TEXT NOT NULL, -- encrypted by the panel for this account, with a key kept outside the database
+                       last_step BIGINT NOT NULL, -- the 30 seconds the last accepted code was for; only later ones count
+                       enabled_at TIMESTAMPTZ NOT NULL
+);
+
+-- Codes for signing in without the second factor, each deleted when it is used.
+CREATE TABLE user_recovery_codes (
+                       user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                       code_hash VARCHAR(64) NOT NULL, -- SHA-256; the codes are random and too long to be guessed
+                       PRIMARY KEY (user_uuid, code_hash)
+);
+
+-- Wrong codes of the last 30 days. Whoever typed one knew the password. They are kept here, not in
+-- memory, so that a restart does not give anyone new attempts.
+CREATE TABLE user_wrong_codes (
+                       uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                       user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                       allowance VARCHAR(80) NOT NULL, -- what it counts against: a known browser, a known address, or all others
+                       client VARCHAR(64) NOT NULL, -- as in user_known_addresses
+                       failed_at TIMESTAMPTZ NOT NULL,
+                       with_old_password BOOLEAN NOT NULL DEFAULT false -- the account has got another password since
+);
+CREATE INDEX idx_user_wrong_codes_user ON user_wrong_codes(user_uuid, failed_at);
+
 -- The schema version this file describes. The panel applies newer migrations itself, or
 -- `dotnet HedgehogPanel.dll migrate` does with a role that may change the schema.
 CREATE TABLE schema_migrations (
@@ -341,7 +372,8 @@ VALUES (1, 'TLS to daemons: pinned daemon keys, the key-mismatch status and trus
        (5, 'Sessions: users and groups that may not stay signed in'),
        (6, 'Sessions: one row per sign-in, so that signing out ends the session itself'),
        (7, 'Limits for the length of names, e-mails, descriptions and node addresses'),
-       (8, 'Accounts: the addresses each one signed in from, which a lockout of the account leaves alone');
+       (8, 'Accounts: the addresses each one signed in from, which a lockout of the account leaves alone'),
+       (9, 'Two-factor authentication: secrets of authenticator apps, recovery codes and wrong codes');
 
 -- Groups the panel relies on: membership in "admin" grants the Admin role.
 INSERT INTO groups (name, description, created_at)
