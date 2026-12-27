@@ -75,7 +75,7 @@ public class AccountService : IAccountService
         return await _accountRepository.GetByGuidAsync(userId);
     }
 
-    public async Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null)
+    public async Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null, Group? group = null)
     {
         EnsureAcceptable(username, password);
         email = TextPolicy.Normalize(email) ?? string.Empty;
@@ -83,7 +83,7 @@ public class AccountService : IAccountService
         middleName = TextPolicy.Normalize(middleName);
         lastName = TextPolicy.Normalize(lastName);
         EnsureTextAcceptable(EmailPolicy.Check(email) ?? TextPolicy.CheckPersonNames(firstName, middleName, lastName));
-        var account = new Account(Guid.NewGuid(), username, email, true, null, firstName, middleName, lastName);
+        var account = new Account(Guid.NewGuid(), username, email, true, null, firstName, middleName, lastName, group == null ? null : [group]);
         var success = await _accountRepository.CreateAsync(account, _passwordHasher.Hash(password));
         if (!success) throw new Exception("Failed to create account");
         await GiveLocalIdAsync(account.Guid);
