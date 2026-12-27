@@ -16,9 +16,10 @@ public static class ApiEndpointsRegistrar
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(ApiEndpointsRegistrar));
     public static IEndpointRouteBuilder MapApi(this IEndpointRouteBuilder endpoints)
     {
-        Logger.Information("Mapping API endpoints: Auth, Account, Setup, Servers, LocalIds, Nodes, Node daemons, Admin, Audit, Panel settings and Fonts...");
+        Logger.Information("Mapping API endpoints: Auth, Account, Two-factor, Setup, Servers, LocalIds, Nodes, Node daemons, Admin, Audit, Panel settings and Fonts...");
         endpoints.MapAuthEndpoints();
         endpoints.MapAccountEndpoints();
+        endpoints.MapTwoFactorEndpoints();
         endpoints.MapSetupEndpoints();
         endpoints.MapServerEndpoints();
         endpoints.MapLocalIdEndpoints();
