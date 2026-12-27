@@ -53,6 +53,11 @@ public interface IPanelSettings
     /// </summary>
     Task SetPasswordMinLengthAsync(int? length, Guid? updatedBy);
 
+    /// <summary>Whether administrators have their rights only with two-factor authentication, see <see cref="AdministratorRights"/>.</summary>
+    bool TwoFactorRequiredForAdmins { get; }
+
+    Task SetTwoFactorRequiredForAdminsAsync(bool required, Guid? updatedBy);
+
     /// <summary>What happens after failed sign-ins: each value as set in the panel, otherwise as configured.</summary>
     LockoutConfig Lockout { get; }
 
@@ -119,6 +124,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     /// <summary>A minimum below this is allowed, for development, but the panel warns about it.</summary>
     public const int ShortPasswordMinLength = 8;
 
+    public const string TwoFactorRequiredForAdminsKey = "two_factor.required_for_admins";
+
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(1);
 
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(PanelSettings));
@@ -134,6 +141,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     private int _idleTimeoutMinutes = DefaultIdleTimeoutMinutes;
     private int _passwordMinLength;
     private int _passwordMinLengthIsSet;
+    private volatile bool _twoFactorRequiredForAdmins;
     private volatile LockoutConfig _lockout;
     private volatile bool _lockoutIsSet;
 
@@ -170,6 +178,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     public int DefaultPasswordMinLength { get; }
 
     public bool PasswordMinLengthIsSet => Volatile.Read(ref _passwordMinLengthIsSet) == 1;
+
+    public bool TwoFactorRequiredForAdmins => _twoFactorRequiredForAdmins;
 
     public LockoutConfig Lockout => _lockout;
 
@@ -252,6 +262,16 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         WarnAboutShortPasswords();
     }
 
+    public async Task SetTwoFactorRequiredForAdminsAsync(bool required, Guid? updatedBy)
+    {
+        await _repository.SetAsync(TwoFactorRequiredForAdminsKey, required ? "true" : "false", updatedBy);
+        lock (_lock)
+        {
+            _version++;
+            _twoFactorRequiredForAdmins = required;
+        }
+    }
+
     public async Task SetLockoutAsync(IReadOnlyDictionary<LockoutSetting, object> values, Guid? updatedBy)
     {
         ArgumentNullException.ThrowIfNull(values);
@@ -295,6 +315,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         var staySignedIn = ReadBool(stored, StaySignedInAllowedKey, DefaultStaySignedInAllowed);
         var idleTimeout = ReadInt(stored, IdleTimeoutKey, DefaultIdleTimeoutMinutes, CheckIdleTimeoutMinutes);
         var passwordMinLength = ReadInt(stored, PasswordMinLengthKey, DefaultPasswordMinLength, CheckPasswordMinLength);
+        var twoFactorRequired = ReadBool(stored, TwoFactorRequiredForAdminsKey, false);
         var lockout = ReadLockout(stored);
 
         lock (_lock)
@@ -306,6 +327,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
             Volatile.Write(ref _idleTimeoutMinutes, idleTimeout);
             Volatile.Write(ref _passwordMinLength, passwordMinLength);
             Volatile.Write(ref _passwordMinLengthIsSet, stored.ContainsKey(PasswordMinLengthKey) ? 1 : 0);
+            _twoFactorRequiredForAdmins = twoFactorRequired;
             _lockout = lockout;
             _lockoutIsSet = LockoutSettings.All.Any(s => stored.ContainsKey(s.Key));
         }
