@@ -27,6 +27,7 @@ public static class AuditEventDetails
         ["scope"] = "scope",
         ["threshold"] = "threshold",
         ["path"] = "path",
+        ["recoveryCodesLeft"] = "recoveryCodesLeft",
         // Administration.
         ["performedBy"] = "performedBy",
         ["group"] = "group",
