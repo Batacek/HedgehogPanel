@@ -92,6 +92,8 @@ public static class AuditEventDetails
         ["previousLifetimeHours"] = "previousLifetimeHours",
         ["staySignedInAllowed"] = "staySignedInAllowed",
         ["previousStaySignedInAllowed"] = "previousStaySignedInAllowed",
+        ["idleTimeoutMinutes"] = "idleTimeoutMinutes",
+        ["previousIdleTimeoutMinutes"] = "previousIdleTimeoutMinutes",
         ["allowed"] = "allowed"
     };
 
