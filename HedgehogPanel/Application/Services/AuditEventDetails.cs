@@ -29,6 +29,7 @@ public static class AuditEventDetails
         ["path"] = "path",
         // Administration.
         ["performedBy"] = "performedBy",
+        ["group"] = "group",
         ["unlockedIp"] = "unlockedIp",
         ["maxFailedAttempts"] = "maxFailedAttempts",
         ["lockoutMinutes"] = "lockoutMinutes",
