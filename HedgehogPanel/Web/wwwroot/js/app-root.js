@@ -103,9 +103,10 @@ const App = () => {
   };
 
   /* If non-admin lands on admin route, redirect to home. Wait for data so a
-     deep-linked admin isn't bounced before CURRENT_USER is known. */
+     deep-linked admin isn't bounced before CURRENT_USER is known. An administrator
+     without two-factor authentication goes where it is turned on. */
   React.useEffect(() => {
-    if (dataLoaded && user && !user.isAdmin && isAdminPage(page)) setPage("home");
+    if (dataLoaded && user && !user.isAdmin && isAdminPage(page)) setPage(window.CURRENT_USER?.adminRightsWithheld ? "account" : "home");
   }, [dataLoaded, user.isAdmin, page]);
   const firstHashSync = React.useRef(true);
   React.useEffect(() => {
@@ -251,7 +252,9 @@ const App = () => {
   }, t("demo.banner")), signOutFailed && /*#__PURE__*/React.createElement("div", {
     className: "note danger signout-failed",
     role: "alert"
-  }, t("top.signout_failed")), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
+  }, t("top.signout_failed")), /*#__PURE__*/React.createElement(AccountNotices, {
+    onNav: nav
+  }), page === "home" && /*#__PURE__*/React.createElement(DashboardPage, _extends({
     user: user,
     onNav: nav,
     onOpenServer: openServer
@@ -267,7 +270,8 @@ const App = () => {
     onUpdateUser: p => setProfileEdits(prev => ({
       ...prev,
       ...p
-    }))
+    })),
+    onChanged: handleRefresh
   }), page === "admin.users" && user.isAdmin && /*#__PURE__*/React.createElement(AdminUsersPage, null), page === "admin.groups" && user.isAdmin && /*#__PURE__*/React.createElement(AdminGroupsPage, null), page === "admin.perms" && user.isAdmin && /*#__PURE__*/React.createElement(AdminPermissionsPage, null), page === "admin.audit" && user.isAdmin && /*#__PURE__*/React.createElement(AdminAuditPage, null), page === "admin.plugins" && user.isAdmin && /*#__PURE__*/React.createElement(AdminPluginsPage, null), page === "admin.settings" && user.isAdmin && /*#__PURE__*/React.createElement(AdminSettingsPage, {
     defaults: {
       palette: tw.palette,
