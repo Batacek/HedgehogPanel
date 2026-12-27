@@ -269,7 +269,7 @@ public class PasswordConfig
     public string PepperFile { get; set; } = "data/password-pepper";
 }
 
-/// <summary>How the panel insists on HTTPS. Neither applies in Development.</summary>
+/// <summary>How the panel insists on HTTPS. None of it applies in Development.</summary>
 public class HttpsConfig
 {
     /// <summary>
@@ -286,6 +286,14 @@ public class HttpsConfig
     /// itself, and without a trusted proxy every request would look like HTTP and loop.
     /// </summary>
     public bool RedirectToHttps { get; set; } = false;
+
+    /// <summary>
+    /// Refuses the sign-in and setup pages, and every request that carries a password, over plain
+    /// HTTP, except under the name of the panel's own machine (<c>localhost</c>). Behind a proxy
+    /// that terminates TLS, the proxy has to send <c>X-Forwarded-Proto</c> and be in
+    /// <see cref="SecurityConfig.TrustedProxies"/>, or nobody can sign in.
+    /// </summary>
+    public bool RequireHttps { get; set; } = true;
 }
 
 public class RateLimitConfig

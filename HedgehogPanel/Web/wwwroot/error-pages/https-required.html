@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>403 · HTTPS required · Hedgehog Panel</title>
+  <link rel="stylesheet" href="/html/error-pages/css/error.css" />
+  <link rel="stylesheet" href="/html/error-pages/css/403.css" />
+</head>
+<body>
+  <main class="err-wrap">
+    <section class="err-card" data-screen-label="403">
+      <div class="err-brand">
+        <div class="brand-logo" aria-hidden="true"></div>
+        <div class="brand-title">Hedgehog Panel</div>
+      </div>
+      <div class="err-stage">
+        <div class="glyph glyph-403" aria-hidden="true">
+          <div class="ring"></div>
+          <div class="bar"></div>
+        </div>
+      </div>
+      <div class="err-code">403</div>
+      <h1 class="err-title">HTTPS required</h1>
+      <p class="err-msg">The panel accepts passwords only over HTTPS, so that nobody on the way can read them. Open it at an address that starts with https://.</p>
+      <div class="err-actions">
+        <!-- https-link -->
+      </div>
+      <h2 class="err-title">The address already starts with https://?</h2>
+      <p class="err-msg">Then the reverse proxy in front of the panel does not tell it so. The panel's operator has to check that the proxy sends <code>X-Forwarded-Proto</code> and that its address is listed in <code>Security__TrustedProxies</code>. The panel's log says which of the two is missing.</p>
+      <p class="err-msg">Setting <code>Security__Https__RequireHttps=false</code> turns this check off.</p>
+      <div class="err-foot">Hedgehog Panel</div>
+    </section>
+  </main>
+</body>
+</html>

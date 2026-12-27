@@ -112,6 +112,7 @@
         minLength:  (min) => `Minimum length: ${min}`,
         errShort:   (min) => `The password is too short. Minimum length: ${min}`,
         errRate:    'Too many attempts. Please wait a moment before trying again.',
+        errHttps:   'The panel accepts passwords only over HTTPS. Open this page at an address that starts with https://. If it already does, the reverse proxy does not tell the panel: check X-Forwarded-Proto and Security__TrustedProxies.',
         errServer:  'Server error. Please try again.',
         errNet:     'Unable to contact the server.',
       },
@@ -139,6 +140,7 @@
         minLength:  (min) => `Počet znaků: nejméně ${min}`,
         errShort:   (min) => `Heslo je příliš krátké. Počet znaků: nejméně ${min}`,
         errRate:    'Příliš mnoho pokusů. Chvíli počkejte a zkuste to znovu.',
+        errHttps:   'Panel přijímá hesla jen přes HTTPS. Otevřete tuto stránku na adrese, která začíná https://. Pokud už tak začíná, reverzní proxy to panelu nesděluje: zkontrolujte X-Forwarded-Proto a Security__TrustedProxies.',
         errServer:  'Chyba serveru. Zkuste to prosím znovu.',
         errNet:     'Nelze se spojit se serverem.',
       }
@@ -253,6 +255,7 @@
           if (res.status === 404) { window.location.replace('/html/login.html'); return; }
           if (res.status === 409) { await refresh(); return; }
           if (res.status === 429) { showError('start-error', t().errRate); return; }
+          if (data.httpsRequired) { showError('start-error', t().errHttps); return; }
           if (data.codeRequired && status) { status.codeRequired = true; clearInterval(countdown); render(); }
           showError('start-error', data.error || t().errServer);
         } catch (err) {
@@ -275,6 +278,7 @@
           if (res.ok) { clearInterval(countdown); show('done'); return; }
           if (res.status === 404) { window.location.replace('/html/login.html'); return; }
           if (res.status === 429) { showError('account-error', t().errRate); return; }
+          if (data.httpsRequired) { showError('account-error', t().errHttps); return; }
           showError('account-error', data.error || t().errServer);
           if (res.status === 409 && !data.error?.includes('exists')) await refresh();
         } catch (err) {

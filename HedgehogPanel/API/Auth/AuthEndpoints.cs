@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Extensions;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Persistence.Store;
@@ -157,6 +158,7 @@ public static class AuthEndpoints
             }
         })
         .AllowAnonymous()
+        .RequireHttps()
         .RequireRateLimiting("LoginRateLimit");
 
         // What the sign-in form offers, read before anyone is signed in. Whether an account may

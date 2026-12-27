@@ -517,6 +517,10 @@ public static class HedgehogStartupExtensions
             await next();
         });
 
+        // After the redirects above, which show no form, and before anything that sets a cookie or
+        // reads the request's body.
+        app.UseHttpsRequirement(config);
+
         app.UseAntiforgery();
 
         // Antiforgery validation middleware
@@ -596,13 +600,13 @@ public static class HedgehogStartupExtensions
             // Nobody can sign in as an administrator until the first one exists.
             if (setup.IsRequired) return Results.Redirect("/html/setup.html");
             return await PageWithNonceAsync(ctx, env, "login.html");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireHttps();
 
         app.MapGet("/html/setup.html", async (HttpContext ctx, IWebHostEnvironment env, FirstRunSetup setup) =>
         {
             if (!setup.IsRequired) return Results.Redirect("/html/login.html");
             return await PageWithNonceAsync(ctx, env, "setup.html");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireHttps();
         
         if (app.Environment.IsDevelopment())
         {

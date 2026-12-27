@@ -116,6 +116,9 @@ body {
   flex-wrap: wrap;
 }
 
+/* a second heading, below the button */
+.err-actions + .err-title { margin-top: 26px; }
+
 .err-btn {
   appearance: none;
   display: inline-flex;

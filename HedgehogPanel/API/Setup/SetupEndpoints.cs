@@ -1,6 +1,7 @@
 using System;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Extensions;
 using HedgehogPanel.Infrastructure.Exceptions;
 using HedgehogPanel.Infrastructure.Logging;
 using Microsoft.AspNetCore.Builder;
@@ -83,6 +84,7 @@ public static class SetupEndpoints
             }
         })
         .AllowAnonymous()
+        .RequireHttps()
         .RequireRateLimiting(RateLimitPolicy);
 
         endpoints.MapPost("/api/setup/complete", async (HttpContext ctx, CompleteSetupRequest? req, FirstRunSetup setup,
@@ -132,6 +134,7 @@ public static class SetupEndpoints
             return Results.Ok(new { success = true });
         })
         .AllowAnonymous()
+        .RequireHttps()
         .RequireRateLimiting(RateLimitPolicy);
 
         return endpoints;

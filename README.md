@@ -50,7 +50,7 @@ location / {
 }
 ```
 
-The panel believes those headers only from proxies it trusts. Without that, every client shares the proxy's address: one client can use up the login limit for everyone, and the audit log records the proxy. The panel also cannot tell that the request was HTTPS, so it sends no HSTS.
+The panel believes those headers only from proxies it trusts. Without that, every client shares the proxy's address: one client can use up the login limit for everyone, and the audit log records the proxy. The panel also cannot tell that the request was HTTPS, so it sends no HSTS and nobody can sign in (see [Passwords only over HTTPS](#passwords-only-over-https)).
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -58,8 +58,23 @@ The panel believes those headers only from proxies it trusts. Without that, ever
 | `Security__Https__Hsts` | `true` | Send `Strict-Transport-Security` on HTTPS responses (not in Development, never for localhost) |
 | `Security__Https__HstsMaxAgeDays` | `365` | How long browsers remember to use only HTTPS |
 | `Security__Https__RedirectToHttps` | `false` | Redirect plain HTTP to HTTPS on port 443. Usually the proxy does this |
+| `Security__Https__RequireHttps` | `true` | Refuse sign-in, the first-run setup and everything else that takes a password over plain HTTP, except on `localhost` (not in Development) |
 
 With `compose.yaml`, a proxy on the host reaches the panel from the gateway of the containers' network, so `TRUSTED_PROXIES` is that gateway (`172.30.120.1`, matching `PANEL_SUBNET`). That is safe because the port is published on `127.0.0.1` only. If you publish it on all interfaces, do not trust the gateway: every connection would come from it.
+
+### Passwords only over HTTPS
+
+Outside Development, the panel does not take passwords over plain HTTP, where anyone on the way could read them. It answers `403` with the title *HTTPS required* instead of the sign-in and setup pages, and `403` with `"httpsRequired": true` to the requests that sign in, set the panel up, create a user or change a password. Everything else, including sessions that already exist, goes on working.
+
+If people see this page although their address starts with `https://`, the panel does not learn about the HTTPS from the proxy. The panel's log says which host was asked for, the address the request came from, and which of these it is:
+
+- **The proxy sends no `X-Forwarded-Proto`.** Caddy, Traefik and Cloudflare Tunnel send it on their own. nginx needs the `proxy_set_header` line above, Apache `RequestHeader set X-Forwarded-Proto "https"`, HAProxy `http-request set-header X-Forwarded-Proto https`.
+- **The panel does not trust the proxy.** Add the address from the log to `Security__TrustedProxies`, if it is the proxy's. This is needed whenever the proxy does not connect over loopback, for example from another container.
+- **The proxy says `http`,** because something in front of it, such as a tunnel or a load balancer, takes the HTTPS connections. The proxy then has to pass on the header it got: in nginx `$http_x_forwarded_proto` instead of `$scheme`, as long as only that other proxy can reach nginx.
+
+The panel's own machine is an exception: `localhost`, `127.0.0.0/8` and `[::1]` in the address work over plain HTTP, for example `http://localhost:5050` on the machine itself or through an SSH tunnel to it. What counts is the `Host` header, so a proxy that replaces it with `127.0.0.1` or `localhost`, as nginx does without `proxy_set_header Host`, gets this exception for everybody who comes through it. Only an `X-Forwarded-Proto: http` from a trusted proxy takes it away again.
+
+`Security__Https__RequireHttps=false` turns the check off, for example while a proxy that serves the panel over HTTPS cannot be changed. With `compose.yaml`, add it to the `environment` of the `panel` service. It does not make plain HTTP work in browsers: they keep the panel's cookies only over HTTPS and on `localhost`, and nobody can sign in without them.
 
 ### Database
 
@@ -253,7 +268,7 @@ Either way, every session of the account ends at once. Only the browser in which
 
 The panel records security events in `user_security_events`: sign-ins and failed attempts, lockouts, refused requests, attempts to reach the admin API, and changes made by administrators. Administrators read them in the panel under **Administration → Audit log**, or with `GET /api/admin/audit`, newest first, one page at a time. Anyone else gets 403, and someone not signed in gets 401.
 
-A client can cause some events with every request: requests refused by the rate limits (`Security.RateLimited`) and attempts to reach the admin API without the right (`Security.UnauthorizedAccessAttempt`). These are recorded once per minute for each client address (and for each user, for the admin API), and at most 100 a minute in all. The rest are counted, and at the end of each minute one `Security.EventsSuppressed` event per kind gives their number and from how many addresses they came. A flood shows in the log without a database write for every request.
+A client can cause some events with every request: requests refused by the rate limits (`Security.RateLimited`) or because they [came over plain HTTP](#passwords-only-over-https) (`Security.HttpsRequired`), and attempts to reach the admin API without the right (`Security.UnauthorizedAccessAttempt`). These are recorded once per minute for each client address (and for each user, for the admin API), and at most 100 a minute in all. The rest are counted, and at the end of each minute one `Security.EventsSuppressed` event per kind gives their number and from how many addresses they came. A flood shows in the log without a database write for every request.
 
 | Parameter | Meaning |
 | --- | --- |

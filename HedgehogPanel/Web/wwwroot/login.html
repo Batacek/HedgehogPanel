@@ -84,6 +84,7 @@
         errRate:  'Too many requests. Please wait before trying again.',
         errLocked:'Too many failed attempts. The account is locked for now.',
         errWait:  'Too many failed attempts. Please wait before you try again.',
+        errHttps: 'The panel accepts passwords only over HTTPS. Open this page at an address that starts with https://. If it already does, the reverse proxy does not tell the panel; ask its operator.',
         lblLocked:'Locked',
         lblWait:  'Wait',
         lblRate:  'Rate limited',
@@ -105,6 +106,7 @@
         errRate:  'Příliš mnoho požadavků. Chvíli počkejte.',
         errLocked:'Příliš mnoho neúspěšných pokusů. Účet je teď uzamčený.',
         errWait:  'Příliš mnoho neúspěšných pokusů. Chvíli počkejte.',
+        errHttps: 'Panel přijímá hesla jen přes HTTPS. Otevřete tuto stránku na adrese, která začíná https://. Pokud už tak začíná, reverzní proxy to panelu nesděluje; obraťte se na jeho správce.',
         lblLocked:'Uzamčeno',
         lblWait:  'Počkejte',
         lblRate:  'Omezeno',
@@ -253,6 +255,9 @@
           } else if (res.status === 401) {
             const data = await res.json().catch(() => ({}));
             showError((data && data.error) || 'Invalid username or password.');
+          } else if (res.status === 403) {
+            const data = await res.json().catch(() => ({}));
+            showError(data.httpsRequired ? i18n[currentLang].errHttps : i18n[currentLang].errServer);
           } else {
             showError(i18n[currentLang].errServer);
           }
