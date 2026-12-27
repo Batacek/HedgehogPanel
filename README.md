@@ -140,7 +140,7 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 The panel's responses, error pages included, tell the browser to run only the panel's own scripts and styles, to keep other sites from framing or embedding the panel, and to switch off features it does not use, such as the camera and location (`Content-Security-Policy`, `Permissions-Policy` and related headers). A reverse proxy does not need to add any of them.
 
-Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens. Outside Development every cookie is marked `Secure`, so browsers send it only over HTTPS. Chrome and Firefox make an exception for `localhost`, Safari does not. The session cookie and the one that protects against cross-site request forgery are named `__Host-HedgehogAuth` and `__Host-HedgehogCsrf`; browsers let no other host of the same domain set a cookie with such a name. They had other names before, so updating to this version signs everyone out once.
+Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens. Outside Development every cookie is marked `Secure`, so browsers send it only over HTTPS. Chrome and Firefox make an exception for `localhost`, Safari does not. The session cookie, the one that protects against cross-site request forgery and the one that makes a browser known (see [Failed sign-ins](#failed-sign-ins)) are named `__Host-HedgehogAuth`, `__Host-HedgehogCsrf` and `__Host-HedgehogDevice`; browsers let no other host of the same domain set a cookie with such a name. The first two had other names before, so updating to this version signs everyone out once.
 
 The panel keeps a record of every session in the database (`user_sessions`: whose it is, when it started and was last used, the address and browser it was started from). Signing out ends the session itself, not just the browser's copy of the cookie, so a copy taken before does not work any more. Other sessions of the same user go on. Signing in again in the same browser ends the session it had. If the panel cannot end the session, for example because the database is down, signing out fails with a message instead of pretending that it worked.
 
@@ -173,6 +173,47 @@ Each client address may make a limited number of requests per minute. The panel'
 | `Security__RateLimit__Ipv6PrefixLength` | `64` | The size of that network, from 32 to 128. Some providers give each customer a /56 or a /48 |
 
 Behind a reverse proxy, the limits see each client's own address only if the proxy is trusted (see [Running behind a reverse proxy](#running-behind-a-reverse-proxy)).
+
+### Failed sign-ins
+
+One address may try to sign in 10 times in five minutes, whatever the outcome (`429` after that). On top of it, the panel counts wrong passwords for each username:
+
+- **For each address.** By default the fifth failure within 15 minutes locks the username for that address, for 5 minutes. This applies to everyone.
+- **For all addresses together.** 15 failures within 15 minutes lock it for 15 minutes everywhere, so that somebody with many addresses cannot go on guessing. Anyone who knows a username can cause this, so it leaves out the clients the account knows:
+  - **Known addresses.** An address the account signed in from stays known for 30 days after the last sign-in from it, up to 20 addresses for one account. An IPv6 network counts as one address if `GroupIpv6Networks` is on. The first sign-in from a new address is recorded in the audit log as `User.AddressRemembered`.
+  - **Known browsers.** Signing in gives the browser a cookie (`__Host-HedgehogDevice`) that stays valid for 90 days, wherever the browser is. It is encrypted, belongs to the account signed in to last in that browser, and holds nothing secret. It does not sign anybody in; signing out leaves it in place. After 5 failures with it within 15 minutes, for example with a stolen copy, it counts for nothing for 15 minutes.
+
+  Failures of known clients do not count towards this limit either.
+
+While locked, sign-ins are refused with `423` and the time left, without checking the password; even the right one does not get in. When a lock ends while its failures still count, one more failure locks again. An attempt counts from the moment it arrives until its password turns out to be right, so sending many at the same time does not get more passwords checked. A username without an account is counted and answered in the same way as one with an account.
+
+With the mode **slow down** (`delay`), nothing is locked for a fixed time. From the failure that would lock on, the next attempt has to wait: 2 seconds, then 4, 8 and so on, up to 5 minutes. An attempt that comes too early is refused at once with the time left. This spares people who mistype their password a long lockout. **It does not protect the owner of an account from somebody who keeps trying**, because the attacker takes every free attempt. In both modes, what protects the owner is the known address and the known browser. As long as such an attack lasts, the owner cannot count on getting in from an address and a browser that are both new to the account.
+
+Changing or setting a password makes the account forget all its known addresses and browsers, because somebody who knew the old password may be among them. Only the browser and address where users change their own password are known again. The browsers, but not the addresses, are also forgotten when a password hash is upgraded at a sign-in, for example after raising the work factor.
+
+**Switch known addresses off** (`TrustKnownAddresses`) if users share an address with people you do not trust, such as in a company network, a dormitory or a public Wi-Fi: everybody behind the same address gets the exemption. Known browsers keep working. The limit for each address has no exceptions, so people who share an address always share that limit too.
+
+An administrator changes all of this under **Settings → Failed sign-ins** (`GET`/`PUT /api/admin/settings/lockout`, with any of the names below in camel case, such as `{ "mode": "delay", "maxFailedAttempts": 8 }`). A value set there counts instead of the configured one, until *Reset to defaults* (`{ "useDefault": true }`) goes back to the configuration for all of them. Changes apply to the next attempts; locks that are running run out. Each change is recorded as `Security.LockoutSettingsUpdated` with the values before and after. A configured value outside its range stops the panel at startup.
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `Security__Lockout__Mode` | `Lock` | `Lock`, `Delay` | Lock for a fixed time, or slow down |
+| `Security__Lockout__WindowMinutes` | `15` | 1–1440 | How long a failure counts |
+| `Security__Lockout__MaxFailedAttempts` | `5` | 1–100 | Failures from one address |
+| `Security__Lockout__LockoutMinutes` | `5` | 1–1440 | How long they lock the username for that address |
+| `Security__Lockout__AccountLimitEnabled` | `true` | | Whether failures from all addresses together count. Without it, somebody with many addresses can go on guessing the password of one account; the panel logs a warning about it when it is switched off and at every start |
+| `Security__Lockout__AccountMaxFailedAttempts` | `15` | 1–1000 | Failures from all addresses together |
+| `Security__Lockout__AccountLockoutMinutes` | `15` | 1–1440 | How long they lock the username everywhere |
+| `Security__Lockout__DelaySeconds` | `2` | 1–3600 | The first wait when slowing down |
+| `Security__Lockout__MaxDelaySeconds` | `300` | 1–86400 | The longest wait, not shorter than the first |
+| `Security__Lockout__TrustKnownAddresses` | `true` | | Leave known addresses out of the limit for all addresses |
+| `Security__Lockout__KnownAddressDays` | `30` | 1–365 | How long an address stays known after a sign-in |
+| `Security__Lockout__TrustDevices` | `true` | | Leave known browsers out of it, and give browsers the cookie for that |
+| `Security__Lockout__DeviceDays` | `90` | 1–365 | How long a browser stays known after a sign-in |
+| `Security__Lockout__DeviceMaxFailedAttempts` | `5` | 1–100 | Failures after which a known browser counts as unknown |
+| `Security__Lockout__DeviceLockoutMinutes` | `15` | 1–1440 | For how long it does |
+
+To unlock a user, use the lock button in the user's row under **Administration → Users**, or `POST /api/admin/users/{username}/unlock`. It lifts every lock on the username; with `{ "clientIp": "203.0.113.5" }`, only the one for that address and the one for all addresses. Failures and locks are kept in memory, so restarting the panel clears them too. Known addresses and the settings are stored in the database.
 
 ---
 ## Passwords
