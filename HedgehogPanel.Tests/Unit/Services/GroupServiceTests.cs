@@ -115,6 +115,17 @@ public class GroupServiceTests
         _groups.Verify(r => r.DeleteAsync(It.IsAny<Guid>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData("admin")]
+    [InlineData(" admin")]
+    [InlineData("Admin	")]
+    public async Task DeleteGroupByNameAsync_AdminGroup_IsRefused(string name)
+    {
+        await Assert.ThrowsAsync<ValidationException>(() => _service.DeleteGroupByNameAsync(name));
+
+        _groups.Verify(r => r.DeleteAsync(It.IsAny<Guid>()), Times.Never);
+    }
+
     [Fact]
     public async Task CreateGroupAsync_CreatesViaRepository()
     {
