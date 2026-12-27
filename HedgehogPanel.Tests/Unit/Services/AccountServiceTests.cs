@@ -427,6 +427,17 @@ public class AccountServiceTests
         _mockRepo.Verify(r => r.DeleteAsync(guid), Times.Once);
     }
 
+    [Theory]
+    [InlineData("admin")]
+    [InlineData(" admin")]
+    [InlineData("ADMIN	")]
+    public async Task DeleteAccountAsync_BuiltInAdmin_IsRefused(string username)
+    {
+        await Assert.ThrowsAsync<ValidationException>(() => _service.DeleteAccountAsync(username));
+
+        _mockRepo.Verify(r => r.DeleteAsync(It.IsAny<Guid>()), Times.Never);
+    }
+
     [Fact]
     public async Task ListAccountsAsync_CallsRepository()
     {
