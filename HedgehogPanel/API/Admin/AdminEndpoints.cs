@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Persistence;
+using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Persistence.Store;
@@ -31,7 +32,7 @@ public static class AdminEndpoints
         var group = endpoints.MapGroup("/api/admin").RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         // Users
-        group.MapGet("/users", async (IAccountService accountService, IDbConnectionFactory dbFactory) =>
+        group.MapGet("/users", async (IAccountService accountService, IDbConnectionFactory dbFactory, ITwoFactorRepository twoFactor) =>
         {
             var users = await accountService.ListAccountsAsync(500, 0);
             
@@ -56,6 +57,7 @@ public static class AdminEndpoints
                 }
             }
             
+            var withTwoFactor = await twoFactor.ListUsersAsync();
             return Results.Ok(users.Select(u => new
             {
                 guid = u.Guid,
@@ -66,6 +68,7 @@ public static class AdminEndpoints
                 middleName = u.MiddleName,
                 lastName = u.LastName,
                 isAdmin = u.IsInGroup("admin"),
+                twoFactor = withTwoFactor.Contains(u.Guid),
                 rowVersion = u.RowVersion,
                 highestPriorityGroup = userGroupsDict.TryGetValue(u.Guid, out var grp) ? grp : null
             }));
@@ -220,7 +223,40 @@ public static class AdminEndpoints
             return Results.Ok(new { success = true });
         }).RequireAuthorization().RequireHttps();
 
-        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest? req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
+        // For somebody who has lost the phone and the recovery codes. The password alone is enough
+        // afterwards, so whoever is signed in to the account is signed out.
+        group.MapDelete("/users/{username}/two-factor", async (HttpContext ctx, string username, IAccountService accountService, ITwoFactorRepository twoFactor) =>
+        {
+            if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
+
+            var account = await accountService.GetAccountByUsernameAsync(username.Trim());
+            if (account is null) return Results.NotFound(new { error = "User not found." });
+
+            Guid? actorGuid = Guid.TryParse(ctx.User?.FindFirst("guid")?.Value, out var actor) ? actor : null;
+            if (account.Guid == actorGuid)
+            {
+                // The account page asks for the password and a code, so a session left open is not enough.
+                return Results.BadRequest(new { error = "Turn off your own two-factor authentication in your account settings." });
+            }
+
+            if (!await twoFactor.ResetAsync(account.Guid, "two-factor authentication reset by an administrator"))
+                return Results.NotFound(new { error = "This user has no two-factor authentication." });
+
+            Logger.Warning("An administrator reset the two-factor authentication of user {Username}; every session of the user ended.", account.Username);
+            await Logger.LogSecurityEventAsync(new SecurityEvent(
+                "User.TwoFactor.Reset",
+                account.Guid,
+                actorGuid,
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                ctx.Request.Headers["User-Agent"],
+                true,
+                new { username = account.Username, performedBy = "admin" }
+            ));
+
+            return Results.Ok(new { success = true });
+        }).RequireAuthorization();
+
+        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest? req, IAccountLockoutService lockoutService, ITwoFactorRepository twoFactor, HedgehogConfig config) =>
         {
             if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
             // Without an address, everywhere. Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
@@ -235,6 +271,7 @@ public static class AdminEndpoints
 
             if (client != null) lockoutService.Unlock(username.Trim(), client);
             else lockoutService.UnlockEverywhere(username.Trim());
+            await twoFactor.ForgetWrongCodesAsync(username.Trim());
 
             await Logger.LogSecurityEventAsync(new SecurityEvent(
                 "User.Unlocked",
