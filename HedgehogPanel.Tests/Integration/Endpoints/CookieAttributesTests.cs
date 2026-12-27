@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using HedgehogPanel.API.Auth;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Tests.Integration.TestFixtures;
 using Microsoft.AspNetCore.Hosting;
@@ -71,10 +72,12 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         const string session = "__Host-HedgehogAuth";
         const string antiforgery = "__Host-HedgehogCsrf";
         const string device = "__Host-HedgehogDevice";
+        const string pending = "__Host-HedgehogSignIn";
 
         var browser = await SetUpSignInAndSignOutAsync(_production, scheme, session, antiforgery);
+        await SignInWithACodeAsync(_production, browser);
 
-        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device }.Order(StringComparer.Ordinal),
+        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device, pending }.Order(StringComparer.Ordinal),
             browser.Received.Select(c => c.Name.Value!).Distinct().Order(StringComparer.Ordinal));
         Assert.All(browser.Received, c => Assert.True(c.Secure, $"Not Secure: {c}"));
         foreach (var cookie in browser.Received.Where(c => c.Name.StartsWith("__Host-", StringComparison.Ordinal)))
@@ -88,6 +91,7 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         AssertScriptsCanReadTheToken(browser);
         AssertReservation(browser);
         AssertDevice(browser, device, _production);
+        AssertPending(browser, pending, _production);
     }
 
     [Fact]
@@ -96,16 +100,19 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         const string session = "HedgehogAuth";
         const string antiforgery = "HedgehogCsrf";
         const string device = "HedgehogDevice";
+        const string pending = "HedgehogSignIn";
 
         var browser = await SetUpSignInAndSignOutAsync(_development, "http", session, antiforgery);
+        await SignInWithACodeAsync(_development, browser);
 
-        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device }.Order(StringComparer.Ordinal),
+        Assert.Equal(new[] { Reservation, Xsrf, session, antiforgery, device, pending }.Order(StringComparer.Ordinal),
             browser.Received.Select(c => c.Name.Value!).Distinct().Order(StringComparer.Ordinal));
         Assert.All(browser.Received, c => Assert.False(c.Secure, $"Secure: {c}"));
         Assert.All(browser.Received.Where(c => c.Name == session || c.Name == antiforgery), c => Assert.True(c.HttpOnly));
         AssertScriptsCanReadTheToken(browser);
         AssertReservation(browser);
         AssertDevice(browser, device, _development);
+        AssertPending(browser, pending, _development);
     }
 
     [Fact]
@@ -146,13 +153,33 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
 
     private static void AssertDevice(Browser browser, string name, CookiesWebApplicationFactory factory)
     {
-        // Set when signing in. Signing out leaves it: the browser is still one the account knows.
-        var cookie = Assert.Single(browser.Received, c => c.Name == name);
-        Assert.True(cookie.HttpOnly);
-        Assert.Equal(SameSiteMode.Strict, cookie.SameSite);
-        Assert.Equal("/", cookie.Path.Value);
-        Assert.False(cookie.Domain.HasValue);
-        Assert.Equal(factory.Time.GetUtcNow().AddDays(90), cookie.Expires);
+        // Set at each of the two sign-ins. Signing out leaves it: the browser is still one the account knows.
+        var cookies = browser.Received.Where(c => c.Name == name).ToList();
+        Assert.Equal(2, cookies.Count);
+        Assert.All(cookies, cookie =>
+        {
+            Assert.True(cookie.HttpOnly);
+            Assert.Equal(SameSiteMode.Strict, cookie.SameSite);
+            Assert.Equal("/", cookie.Path.Value);
+            Assert.False(cookie.Domain.HasValue);
+            Assert.Equal(factory.Time.GetUtcNow().AddDays(90), cookie.Expires);
+        });
+    }
+
+    private static void AssertPending(Browser browser, string name, CookiesWebApplicationFactory factory)
+    {
+        // Set after the password, for a few minutes, and taken away after the code.
+        var cookies = browser.Received.Where(c => c.Name == name).ToList();
+        Assert.Equal(2, cookies.Count);
+        Assert.All(cookies, cookie =>
+        {
+            Assert.True(cookie.HttpOnly);
+            Assert.Equal(SameSiteMode.Strict, cookie.SameSite);
+            Assert.Equal("/", cookie.Path.Value);
+            Assert.False(cookie.Domain.HasValue);
+        });
+        Assert.Equal(factory.Time.GetUtcNow() + PendingSignIns.Lifetime, cookies[0].Expires);
+        Assert.True(IsDeletion(cookies[1]));
     }
 
     private static bool IsDeletion(SetCookieHeaderValue cookie) => cookie.Expires <= DateTimeOffset.UnixEpoch;
@@ -183,6 +210,17 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         Assert.Equal((signedIn.Path.Value, signedIn.Domain.Value, signedIn.Secure), (signedOut.Path.Value, signedOut.Domain.Value, signedOut.Secure));
         Assert.NotEqual(HttpStatusCode.OK, (await browser.SendAsync(HttpMethod.Get, "/api/me")).StatusCode);
         return browser;
+    }
+
+    /// <summary>The same user signs in once more, with two-factor authentication turned on meanwhile.</summary>
+    private async Task SignInWithACodeAsync(CookiesWebApplicationFactory factory, Browser browser)
+    {
+        var id = Guid.Parse((await Sessions.ScalarAsync(_db.ConnectionString, "SELECT uuid FROM users WHERE username = 'cookie_admin'"))!);
+        var phone = await TestTwoFactor.TurnOnAsync(_db.ConnectionString, id, factory.Time.GetUtcNow());
+
+        await browser.ExpectOkAsync(HttpMethod.Post, "/api/login", new { username = "cookie_admin", password = "Cookie_Admin_Password_1" });
+        await browser.ExpectOkAsync(HttpMethod.Post, "/api/login/two-factor", new { code = phone.CodeAt(factory.Time.GetUtcNow()) });
+        await browser.ExpectOkAsync(HttpMethod.Get, "/api/me");
     }
 
     /// <summary>
