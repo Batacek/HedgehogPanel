@@ -51,6 +51,10 @@ public static class AccountEndpoints
                     statusCode: StatusCodes.Status429TooManyRequests);
             }
 
+            // Asked now, because the account forgets every client when its password changes.
+            var client = ClientNetwork.KeyOf(ctx.Connection.RemoteIpAddress, config.Security.RateLimit);
+            var knownBefore = await trustedClients.FindAsync(ctx, username, client);
+
             // The browser stays signed in the way it was, unless the account may no longer stay signed in.
             var persistent = ctx.User.FindFirst(SessionPolicy.PersistentClaimType)?.Value == "true";
             PasswordChange? change = null;
@@ -73,7 +77,7 @@ public static class AccountEndpoints
                         change.State!, change.Session!, settings);
                     limiter.Reset(userId);
                     // The account has just forgotten every client; this one knows the new password.
-                    await trustedClients.RememberAsync(ctx, change.State!, ClientNetwork.KeyOf(ctx.Connection.RemoteIpAddress, config.Security.RateLimit));
+                    await trustedClients.RememberAsync(ctx, change.State!, client, change.State!.TwoFactorId is null ? null : knownBefore);
                     Logger.Information("User {Username} changed the password; every other session ended.", username);
                     await Logger.LogSecurityEventAsync(Changed(true));
                     return Results.Ok(new { success = true });
