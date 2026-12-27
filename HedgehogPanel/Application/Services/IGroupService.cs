@@ -27,6 +27,7 @@ public interface IGroupService
     Task<Group> CreateGroupAsync(string name, string? description);
 
     /// <summary>Deletes a group by name. Returns false if no such group exists.</summary>
+    /// <exception cref="HedgehogPanel.Application.Exceptions.ValidationException">It is the group of administrators.</exception>
     Task<bool> DeleteGroupByNameAsync(string name);
 
     /// <summary>Lists members of a group, or null if the group does not exist.</summary>
