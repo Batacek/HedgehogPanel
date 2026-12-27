@@ -25,13 +25,15 @@ public class KnownAddressRepository : IKnownAddressRepository
         using var conn = await _connectionFactory.CreateConnectionAsync();
         if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
 
-        // Always one row, and always both lookups: without an account, the addresses of one that
-        // cannot exist are searched.
+        // Always one row, and always every lookup: without an account, what belongs to one that
+        // cannot exist is searched.
         const string sql = """
             SELECT u.uuid, u.password_hash,
                    EXISTS (SELECT 1 FROM user_known_addresses k
                            WHERE k.user_uuid = coalesce(u.uuid, '00000000-0000-0000-0000-000000000000')
-                             AND k.client = @client AND k.last_signed_in_at > @after)
+                             AND k.client = @client AND k.last_signed_in_at > @after),
+                   (SELECT t.uuid FROM user_totp t
+                    WHERE t.user_uuid = coalesce(u.uuid, '00000000-0000-0000-0000-000000000000'))
             FROM (SELECT 1) AS one
             LEFT JOIN users u ON u.username = @username
             """;
@@ -43,7 +45,7 @@ public class KnownAddressRepository : IKnownAddressRepository
         await reader.ReadAsync();
         return reader.IsDBNull(0)
             ? new SignInHistory(null, null, false)
-            : new SignInHistory(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2));
+            : new SignInHistory(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2), reader.IsDBNull(3) ? null : reader.GetGuid(3));
     }
 
     public async Task<bool> RememberAsync(AccountSessionState account, string client, DateTimeOffset at, DateTimeOffset expired)
