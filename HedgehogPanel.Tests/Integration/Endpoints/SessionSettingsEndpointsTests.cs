@@ -131,6 +131,49 @@ public class SessionSettingsEndpointsTests : IClassFixture<HedgehogWebApplicatio
     }
 
     [Fact]
+    public async Task TheIdleTimeout_IsOffUntilAnAdminSetsIt_AndARequestWithoutItLeavesItAsItIs()
+    {
+        await _db.CleanDatabaseAsync();
+        try
+        {
+            var (client, admin) = await AdminAsync("sess_idle");
+            async Task<int> CurrentAsync() => (await client.GetFromJsonAsync<JsonElement>(Route)).GetProperty("idleTimeoutMinutes").GetInt32();
+
+            var before = await client.GetFromJsonAsync<JsonElement>(Route);
+            Assert.Equal(0, before.GetProperty("idleTimeoutMinutes").GetInt32());
+            Assert.Equal(5, before.GetProperty("minIdleTimeoutMinutes").GetInt32());
+            Assert.Equal(1440, before.GetProperty("maxIdleTimeoutMinutes").GetInt32());
+
+            var changed = await client.PutAsJsonAsync(Route, new { lifetimeHours = 168, staySignedInAllowed = true, idleTimeoutMinutes = 30 });
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+            Assert.Equal(30, await CurrentAsync());
+
+            // As sent before the setting existed, and out of bounds.
+            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(Route, new { lifetimeHours = 168, staySignedInAllowed = true })).StatusCode);
+            foreach (var minutes in new[] { 1, 4, 1441, -5 })
+                Assert.Equal(HttpStatusCode.BadRequest,
+                    (await client.PutAsJsonAsync(Route, new { lifetimeHours = 8, staySignedInAllowed = false, idleTimeoutMinutes = minutes })).StatusCode);
+            Assert.Equal(30, await CurrentAsync());
+
+            // Only the request that changed something is recorded, and the audit log shows from what to what.
+            var recorded = AuditEventDetails.From(await Sessions.ScalarAsync(_db.ConnectionString,
+                "SELECT string_agg(metadata::text, ',') FROM user_security_events WHERE event_type = 'Security.SessionSettingsUpdated' AND actor_user_id = @admin",
+                ("admin", admin.Guid)));
+            Assert.Equal(0L, recorded["previousIdleTimeoutMinutes"]);
+            Assert.Equal(30L, recorded["idleTimeoutMinutes"]);
+            Assert.Equal(168L, recorded["lifetimeHours"]);
+
+            Assert.Equal(HttpStatusCode.OK,
+                (await client.PutAsJsonAsync(Route, new { lifetimeHours = 168, staySignedInAllowed = true, idleTimeoutMinutes = 0 })).StatusCode);
+            Assert.Equal(0, await CurrentAsync());
+        }
+        finally
+        {
+            await Sessions.ResetAsync(_db.ConnectionString, _factory);
+        }
+    }
+
+    [Fact]
     public async Task AnAdmin_DeniesAndAllowsStayingSignedIn_ForAUserAndAGroup()
     {
         await _db.CleanDatabaseAsync();
@@ -314,6 +357,117 @@ public class SessionLifetimeTests : IClassFixture<MovableClockWebApplicationFact
             Assert.Equal("session too old", await Sessions.ScalarAsync(_db.ConnectionString,
                 "SELECT metadata->>'reason' FROM user_security_events WHERE event_type = 'Session.Revoked' AND user_id = @user",
                 ("user", user.Guid)));
+        }
+        finally
+        {
+            await Sessions.ResetAsync(_db.ConnectionString, _factory);
+        }
+    }
+}
+
+/// <summary>Signing out after inactivity.</summary>
+[Collection("IntegrationTests")]
+public class SessionIdleTimeoutTests : IClassFixture<MovableClockWebApplicationFactory>
+{
+    private readonly PostgreSqlFixture _db;
+    private readonly MovableClockWebApplicationFactory _factory;
+
+    public SessionIdleTimeoutTests(PostgreSqlFixture db, MovableClockWebApplicationFactory factory)
+    {
+        _db = db;
+        _factory = factory;
+    }
+
+    private Task SetTimeoutAsync(int minutes) =>
+        _factory.Services.GetRequiredService<IPanelSettings>().SetSessionSettingsAsync(168, true, null, minutes);
+
+    private async Task<string> SignInAsync(string username, bool staySignedIn = false) =>
+        Sessions.CookieOf((await Sessions.SignInAsync(_factory, username, staySignedIn)).SetCookie);
+
+    private async Task AssertAsync(HttpStatusCode expected, string cookie) =>
+        Assert.Equal(expected, await Sessions.GetAsync(_factory, "/api/me", cookie));
+
+    [Fact]
+    public async Task AnIdleSession_IsOverForGood_WhileOthersOfTheUserGoOn()
+    {
+        await _db.CleanDatabaseAsync();
+        try
+        {
+            var user = await EndpointTestSupport.SeedUserAsync(_db.ConnectionString, "idle_user");
+            await SetTimeoutAsync(15);
+            var idle = await SignInAsync(user.Username);
+            var used = await SignInAsync(user.Username);
+            var stays = await SignInAsync(user.Username, staySignedIn: true);
+
+            // Each use starts the time again, so 30 minutes after signing in the session still goes on.
+            for (var i = 0; i < 3; i++)
+            {
+                _factory.Clock.Advance(TimeSpan.FromMinutes(10));
+                await AssertAsync(HttpStatusCode.OK, used);
+            }
+
+            var refused = await SessionRequests.SendAsync(_factory, HttpMethod.Get, "/api/me", idle);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.True(SessionRequests.DropsTheCookie(refused));
+            await AssertAsync(HttpStatusCode.OK, used);
+            await AssertAsync(HttpStatusCode.OK, stays);
+            Assert.Equal("inactive", await Sessions.ScalarAsync(_db.ConnectionString, "SELECT string_agg(revoked_reason, ',') FROM user_sessions"));
+            Assert.Equal("inactive", await Sessions.ScalarAsync(_db.ConnectionString,
+                "SELECT string_agg(metadata->>'reason', ',') FROM user_security_events WHERE event_type = 'Session.Revoked' AND user_id = @user",
+                ("user", user.Guid)));
+
+            await SetTimeoutAsync(0);
+            await AssertAsync(HttpStatusCode.Unauthorized, idle);
+            await AssertAsync(HttpStatusCode.OK, used);
+        }
+        finally
+        {
+            await Sessions.ResetAsync(_db.ConnectionString, _factory);
+        }
+    }
+
+    [Fact]
+    public async Task AUseThatWasNotRecorded_BecauseTheLastOneWasLessThanAMinuteBefore_StillCounts()
+    {
+        await _db.CleanDatabaseAsync();
+        try
+        {
+            var user = await EndpointTestSupport.SeedUserAsync(_db.ConnectionString, "idle_minute");
+            await SetTimeoutAsync(5);
+            var cookie = await SignInAsync(user.Username);
+
+            _factory.Clock.Advance(TimeSpan.FromSeconds(59));
+            await AssertAsync(HttpStatusCode.OK, cookie);
+            // Not even 5 minutes after that, but more than 5 after what the database says.
+            _factory.Clock.Advance(TimeSpan.FromSeconds(299));
+            await AssertAsync(HttpStatusCode.OK, cookie);
+
+            _factory.Clock.Advance(TimeSpan.FromMinutes(6));
+            await AssertAsync(HttpStatusCode.Unauthorized, cookie);
+        }
+        finally
+        {
+            await Sessions.ResetAsync(_db.ConnectionString, _factory);
+        }
+    }
+
+    [Fact]
+    public async Task ATimeoutSetWhilePeopleAreSignedIn_EndsIdleSessions_AndNoneInUse()
+    {
+        await _db.CleanDatabaseAsync();
+        try
+        {
+            var user = await EndpointTestSupport.SeedUserAsync(_db.ConnectionString, "idle_change");
+            var idle = await SignInAsync(user.Username);
+            var used = await SignInAsync(user.Username);
+            _factory.Clock.Advance(TimeSpan.FromHours(3));
+            // Off by default: three hours do not matter.
+            await AssertAsync(HttpStatusCode.OK, used);
+
+            await SetTimeoutAsync(5);
+
+            await AssertAsync(HttpStatusCode.OK, used);
+            await AssertAsync(HttpStatusCode.Unauthorized, idle);
         }
         finally
         {
