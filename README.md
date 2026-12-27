@@ -33,7 +33,7 @@ Hedgehog Panel consists of two main components:
 2. `docker compose up -d --build`. The `migrate` service brings the database schema up to date first, then the panel starts.
 3. Open the panel through your reverse proxy and create the first administrator. If the setup asks for a code: `docker compose exec panel cat data/setup-code`, or look for "setup code" in `docker compose logs panel`.
 
-Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens, and the password pepper when it is on. `panel-keys` holds the keys that protect sessions, so nobody is signed out when the container is replaced. Leave it out of backups: anyone who has those keys can forge a session, and losing them only signs everyone out.
+Back up the `db-data` and `panel-data` volumes together. `panel-data` holds the panel's identity, which paired daemons recognise it by, the key that decrypts the daemon tokens and the secrets for [two-factor authentication](#two-factor-authentication), and the password pepper when it is on. Without that key nobody can sign in with a code from their app. `panel-keys` holds the keys that protect sessions, so nobody is signed out when the container is replaced. Leave it out of backups: anyone who has those keys can forge a session, and losing them only signs everyone out.
 
 `HedgehogPanel/.env.example` is for running the panel without Docker (`dotnet run`).
 
@@ -64,7 +64,7 @@ With `compose.yaml`, a proxy on the host reaches the panel from the gateway of t
 
 ### Passwords only over HTTPS
 
-Outside Development, the panel does not take passwords over plain HTTP, where anyone on the way could read them. It answers `403` with the title *HTTPS required* instead of the sign-in and setup pages, and `403` with `"httpsRequired": true` to the requests that sign in, set the panel up, create a user or change a password. Everything else, including sessions that already exist, goes on working.
+Outside Development, the panel does not take passwords over plain HTTP, where anyone on the way could read them. It answers `403` with the title *HTTPS required* instead of the sign-in and setup pages, and `403` with `"httpsRequired": true` to the requests that sign in, set the panel up, create a user, or change a password or two-factor authentication. Everything else, including sessions that already exist, goes on working.
 
 If people see this page although their address starts with `https://`, the panel does not learn about the HTTPS from the proxy. The panel's log says which host was asked for, the address the request came from, and which of these it is:
 
@@ -159,13 +159,13 @@ Set both in the `Security` section of `appsettings.json`, or as environment vari
 
 The panel's responses, error pages included, tell the browser to run only the panel's own scripts and styles, to keep other sites from framing or embedding the panel, and to switch off features it does not use, such as the camera and location (`Content-Security-Policy`, `Permissions-Policy` and related headers). A reverse proxy does not need to add any of them.
 
-Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens. Outside Development every cookie is marked `Secure`, so browsers send it only over HTTPS. Chrome and Firefox make an exception for `localhost`, Safari does not. The session cookie, the one that protects against cross-site request forgery and the one that makes a browser known (see [Failed sign-ins](#failed-sign-ins)) are named `__Host-HedgehogAuth`, `__Host-HedgehogCsrf` and `__Host-HedgehogDevice`; browsers let no other host of the same domain set a cookie with such a name. The first two had other names before, so updating to this version signs everyone out once.
+Signing in creates a session cookie that page scripts cannot read. The panel does not hand out bearer tokens. Outside Development every cookie is marked `Secure`, so browsers send it only over HTTPS. Chrome and Firefox make an exception for `localhost`, Safari does not. The session cookie, the one that protects against cross-site request forgery, the one that makes a browser known (see [Failed sign-ins](#failed-sign-ins)) and the one between the two steps of signing in (see [Two-factor authentication](#two-factor-authentication)) are named `__Host-HedgehogAuth`, `__Host-HedgehogCsrf`, `__Host-HedgehogDevice` and `__Host-HedgehogSignIn`; browsers let no other host of the same domain set a cookie with such a name. The first two had other names before, so updating to this version signs everyone out once.
 
 The panel keeps a record of every session in the database (`user_sessions`: whose it is, when it started and was last used, the address and browser it was started from). Signing out ends the session itself, not just the browser's copy of the cookie, so a copy taken before does not work any more. Other sessions of the same user go on. Signing in again in the same browser ends the session it had. If the panel cannot end the session, for example because the database is down, signing out fails with a message instead of pretending that it worked.
 
-Every request checks the session against its record and its account. A session ends at once when its account is deleted or locked, when its password or username changes, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Changing or setting a password, and changing who is in the `admin` group, ends the stored sessions in the same step. A session ended for one of these reasons stays ended, even if the account is changed back later. Each ended session is recorded in the audit log as `Session.Revoked` with the reason, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
+Every request checks the session against its record and its account. A session ends at once when its account is deleted or locked, when its password or username changes, when its two-factor authentication is turned on or off, or when it joins or leaves the `admin` group, so someone made an administrator signs in again to get the role. Changing or setting a password, and changing who is in the `admin` group, ends the stored sessions in the same step. A session ended for one of these reasons stays ended, even if the account is changed back later. Each ended session is recorded in the audit log as `Session.Revoked` with the reason, once per user, client and minute when an ended cookie is sent again and again. If the database cannot be reached, requests are treated as signed out until it is back, but nobody loses their session.
 
-Updating to the version that added `user_sessions` signs everyone out once, because older cookies belong to no recorded session. After restoring a database backup, empty the table (`TRUNCATE user_sessions`): sessions signed out after the backup was made would otherwise be valid again until their lifetime ends. This signs everyone out.
+Updating to the version that added `user_sessions` signs everyone out once, because older cookies belong to no recorded session. After restoring a database backup, empty the table (`TRUNCATE user_sessions`): sessions signed out after the backup was made would otherwise be valid again until their lifetime ends. This signs everyone out. Recovery codes used since then are valid again too, so ask users who used one to make new ones.
 
 A session lasts at most a fixed time from sign-in, 7 days by default, whatever happens in between. On the sign-in page, people can tick **Stay signed in** to keep the session after the browser closes; otherwise it ends with the browser too. An administrator sets this under **Settings → Sign-in sessions** (`GET`/`PUT /api/admin/settings/sessions`):
 
@@ -184,7 +184,7 @@ The keys that protect the session cookie and the antiforgery tokens are kept in 
 
 ### Request limits
 
-Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Signing in, changing one's own password and the first-run setup have stricter limits of their own. So do changing nodes and calls that make the panel contact a daemon (pairing, *Ping*, trusting a key and reading the load): 120 in five minutes together, enough to ping every node the page can list once.
+Each client address may make a limited number of requests per minute. The panel's static files (scripts, styles, images and pages) have an allowance of their own, so reloading the panel does not use up the limit for everything else. A path that names no file counts against the general limit. Each step of signing in, changing one's own password or two-factor authentication, and the first-run setup have stricter limits of their own. So do changing nodes and calls that make the panel contact a daemon (pairing, *Ping*, trusting a key and reading the load): 120 in five minutes together, enough to ping every node the page can list once.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -211,7 +211,7 @@ While locked, sign-ins are refused with `423` and the time left, without checkin
 
 With the mode **slow down** (`delay`), nothing is locked for a fixed time. From the failure that would lock on, the next attempt has to wait: 2 seconds, then 4, 8 and so on, up to 5 minutes. An attempt that comes too early is refused at once with the time left. This spares people who mistype their password a long lockout. **It does not protect the owner of an account from somebody who keeps trying**, because the attacker takes every free attempt. In both modes, what protects the owner is the known address and the known browser. As long as such an attack lasts, the owner cannot count on getting in from an address and a browser that are both new to the account.
 
-Changing or setting a password makes the account forget all its known addresses and browsers, because somebody who knew the old password may be among them. Only the browser and address where users change their own password are known again. The browsers, but not the addresses, are also forgotten when a password hash is upgraded at a sign-in, for example after raising the work factor.
+Changing or setting a password makes the account forget all its known addresses and browsers, because somebody who knew the old password may be among them. Only the browser and address where users change their own password are known again; with [two-factor authentication](#two-factor-authentication), only if they were known before. The browsers, but not the addresses, are also forgotten when a password hash is upgraded at a sign-in, for example after raising the work factor.
 
 **Switch known addresses off** (`TrustKnownAddresses`) if users share an address with people you do not trust, such as in a company network, a dormitory or a public Wi-Fi: everybody behind the same address gets the exemption. Known browsers keep working. The limit for each address has no exceptions, so people who share an address always share that limit too.
 
@@ -235,7 +235,7 @@ An administrator changes all of this under **Settings → Failed sign-ins** (`GE
 | `Security__Lockout__DeviceMaxFailedAttempts` | `5` | 1–100 | Failures after which a known browser counts as unknown |
 | `Security__Lockout__DeviceLockoutMinutes` | `15` | 1–1440 | For how long it does |
 
-To unlock a user, use the lock button in the user's row under **Administration → Users**, or `POST /api/admin/users/{username}/unlock`. It lifts every lock on the username; with `{ "clientIp": "203.0.113.5" }`, only the one for that address and the one for all addresses. Failures and locks are kept in memory, so restarting the panel clears them too. Known addresses and the settings are stored in the database.
+To unlock a user, use the lock button in the user's row under **Administration → Users**, or `POST /api/admin/users/{username}/unlock`. It lifts every lock on the username and ends the wait after [wrong codes](#wrong-codes); with `{ "clientIp": "203.0.113.5" }`, only the one for that address and the one for all addresses. Failures and locks are kept in memory, so restarting the panel clears them too. Known addresses and the settings are stored in the database.
 
 ---
 ## Passwords
@@ -269,6 +269,50 @@ The minimum applies wherever a password is set: to new accounts, in the first-ru
 - **Somebody else's**, as an administrator, under **Administration → Users** (`PUT /api/admin/users/{username}/password` with `newPassword`). This also makes an account usable again that a production panel locked because of its public default password. Administrators change their own password only on the account page.
 
 Either way, every session of the account ends at once. Only the browser in which you change your own password stays signed in, with a new session. Changes are recorded in the audit log as `User.PasswordChanged` (failed attempts too) and `User.PasswordSet`, never with a password.
+
+---
+## Two-factor authentication
+
+With two-factor authentication on, signing in takes the password and then a six-digit code from an authenticator app on the phone, such as Aegis, 2FAS or Google Authenticator (TOTP, RFC 6238). A stolen password alone is then no use to anyone. Every user turns it on for their own account; it is off until then. It works without any other service.
+
+- **Turning it on**, under **Account settings**. It takes the current password. Scan the QR code, or type the key below it into the app, and enter the code the app shows. Nothing changes before that code is right. The panel then shows ten recovery codes, once.
+- **Recovery codes** each take the place of a code from the app once, for example after losing the phone. Keep them somewhere else than on that phone. The panel stores only hashes and says when three or fewer are left. New ones, which replace all the old ones, take the current password and a code.
+- **Turning it off** takes the current password and a code or a recovery code.
+
+Turning it on or off ends every other session of the account and makes it forget the browsers and addresses it knew (see [Failed sign-ins](#failed-sign-ins)). Changing or setting a password leaves it on.
+
+Between the two steps of signing in, the browser holds a cookie (`__Host-HedgehogSignIn`) for five minutes. It says that the password was right and is no session. The audit log records `User.Login.Success` only after the second step.
+
+### Wrong codes
+
+Whoever gets to the second step knows the password, so wrong codes are limited more strictly than wrong passwords. They count for the account, from whatever address they come, for 30 days. The first four have no consequences. After the fifth, the next code is checked only a minute later, then after two minutes, four and so on, up to a day. That leaves about 380 guesses in the first year, and one chance in 880 that one of them is right.
+
+Somebody who has the password can use this up, but not keep the owner out: each browser and each address that the account knows has the same allowance for itself (unless known browsers and addresses are switched off), and a recovery code always works. **Unlock** under **Administration → Users** ends the wait too. Wrong codes are kept in the database, so restarting the panel does not end it.
+
+Each wrong code is recorded as `User.TwoFactor.CodeFailed`. The user sees a warning in the panel that somebody has the password, until the password is changed or the user says that it was their own mistake.
+
+### Requiring it of administrators
+
+Under **Settings → Two-factor authentication** (`GET`/`PUT /api/admin/settings/two-factor` with `{ "requiredForAdmins": true }`), an administrator who has it on can require it of all administrators. It is off by default. An administrator without it can still sign in, but has the rights of an ordinary user until they turn it on. The panel says so and leads them there, and the rights are back at once. The setting applies to existing sessions too. An administrator who has not turned it on yet is still protected by the password alone, and whoever has that password could turn it on in their place. So let every administrator turn it on first; the list of users shows who has. While it is on, administrators cannot turn their two-factor authentication off.
+
+### A lost phone
+
+With a recovery code, sign in and turn two-factor authentication off and on again with the new phone. Without one:
+
+- **An administrator** resets it under **Administration → Users** (`DELETE /api/admin/users/{username}/two-factor`), but not their own. The list shows who has it on.
+- **On the server**, when no administrator can sign in:
+  ```sh
+  docker compose exec panel dotnet HedgehogPanel.dll reset-two-factor <username>
+  ```
+  Without Docker, run `dotnet HedgehogPanel.dll reset-two-factor <username>` in the panel's directory, with the same settings as the panel. If the panel does not start, use `docker compose run --rm panel reset-two-factor <username>`.
+
+Either way it is off afterwards, every session of the user ends, and the audit log records `User.TwoFactor.Reset`. The password alone is enough to sign in until the user turns it on again, so make sure who is asking. If somebody else may know the password, set a new one first.
+
+### The secret key and the clock
+
+The panel has to be able to read the app's secret, so it is stored encrypted, not hashed: with AES-256-GCM, bound to its user, and with the same key as [the daemon tokens](#the-daemon-tokens). **Back that key up.** A panel that finds stored secrets but no key refuses to start. If the key is lost for good, turn two-factor authentication off for everybody (`DELETE FROM user_totp`) and let the users turn it on again.
+
+Codes depend on the time. The panel accepts the current one and the ones 30 seconds before and after it, each only once. The server's clock has to be right, so keep it synchronised (NTP); in Docker that is the clock of the host. If codes are refused although the phone's time is right, check the server's. Recovery codes work whatever the time is.
 
 ---
 ## Audit log
@@ -375,7 +419,7 @@ Keep `data/panel-identity` with the panel (in Docker, on a volume), so that an u
 
 The token a daemon issued is stored encrypted (AES-256-GCM) in `nodes.daemon_token`, bound to its node, and never sent to the browser. The key is kept outside the database, in `data/secret-key` (created on first start, readable only by the panel's account), or given as `Security__SecretKey` (32 bytes, Base64). Tokens stored in plain text by earlier versions are encrypted at the next start.
 
-Back the key up with the panel identity. A panel that finds encrypted tokens but no key refuses to start rather than create a new key that cannot read them. If the key is lost for good, clear the tokens (`UPDATE nodes SET daemon_token = NULL`) and pair the nodes again.
+Back the key up with the panel identity. The same key protects the secrets for [two-factor authentication](#two-factor-authentication). A panel that finds encrypted tokens but no key refuses to start rather than create a new key that cannot read them. If the key is lost for good, clear the tokens (`UPDATE nodes SET daemon_token = NULL`) and pair the nodes again.
 
 ### Known limitations
 
