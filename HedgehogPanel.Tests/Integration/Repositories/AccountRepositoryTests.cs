@@ -4,6 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Persistence;
 using HedgehogPanel.Application.Repositories;
+using HedgehogPanel.Domain.Entities;
+using HedgehogPanel.Domain.Exceptions;
 using HedgehogPanel.Infrastructure.Persistence.PostgreSQL.Repositories;
 using HedgehogPanel.Tests.Integration.TestFixtures;
 using Npgsql;
@@ -399,6 +401,23 @@ public class AccountRepositoryTests
 
         // Assert
         Assert.True(result);
+    }
+
+    [Fact]
+    public async Task CreateAsync_StoresTheAccountWithItsGroups_OrNothing()
+    {
+        await _fixture.CleanDatabaseAsync();
+        var staff = new Group(Guid.NewGuid(), "staff", priority: 7);
+        await ExecuteAsync("INSERT INTO groups (uuid, name) VALUES (@id, 'staff')", ("id", staff.Guid));
+        var member = new Account(Guid.NewGuid(), "in_staff", "in_staff@hedgehog.batacek.eu", groups: [staff]);
+        var lost = new Account(Guid.NewGuid(), "in_none", "in_none@hedgehog.batacek.eu", groups: [staff, new Group(Guid.NewGuid(), "deleted")]);
+
+        Assert.True(await _repository.CreateAsync(member, "hash"));
+        await Assert.ThrowsAsync<EntityNotFoundException>(() => _repository.CreateAsync(lost, "hash"));
+
+        var group = Assert.Single((await _repository.GetByUsernameAsync("in_staff"))!.Groups);
+        Assert.Equal((staff.Guid, (byte)7), (group.Guid, group.Priority));
+        Assert.Null(await _repository.GetByUsernameAsync("in_none"));
     }
 
     [Fact]
