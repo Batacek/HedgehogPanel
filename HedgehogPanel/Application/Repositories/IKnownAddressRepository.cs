@@ -7,7 +7,8 @@ namespace HedgehogPanel.Application.Repositories;
 /// <param name="AccountId">The account, or null when no account has the name.</param>
 /// <param name="PasswordHash">Its password hash, to recognise what was made with another password.</param>
 /// <param name="KnownAddress">Whether the account signed in from the client's address lately.</param>
-public sealed record SignInHistory(Guid? AccountId, string? PasswordHash, bool KnownAddress);
+/// <param name="TwoFactorId">Its two-factor authentication, to recognise what was made without it.</param>
+public sealed record SignInHistory(Guid? AccountId, string? PasswordHash, bool KnownAddress, Guid? TwoFactorId = null);
 
 /// <summary>
 /// The addresses each account signed in from lately, one per client as
