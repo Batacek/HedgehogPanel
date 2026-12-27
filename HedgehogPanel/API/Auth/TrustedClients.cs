@@ -27,7 +27,8 @@ public sealed record ClientTrust(bool KnownAddress, Guid? Device);
 /// gets a cookie that says so. Failed sign-ins from elsewhere do not lock the account for these
 /// clients. That is all the cookie is good for: it signs nobody in, and holds no secret. It is
 /// encrypted, belongs to one account and one password, and an account that gets another password
-/// forgets its addresses too.
+/// forgets its addresses too. The same goes for turning two-factor authentication on: a client that
+/// is known has shown the second factor.
 /// </summary>
 public sealed class TrustedClients
 {
@@ -88,7 +89,7 @@ public sealed class TrustedClients
         }
 
         var known = device != null && device.AccountId == history.AccountId
-                    && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(device.Stamp), Encoding.ASCII.GetBytes(StampOf(device.AccountId, history.PasswordHash!)));
+                    && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(device.Stamp), Encoding.ASCII.GetBytes(StampOf(device.AccountId, history.PasswordHash!, history.TwoFactorId)));
         return new ClientTrust(byAddress && history.KnownAddress, known ? device!.Id : null);
     }
 
@@ -99,15 +100,21 @@ public sealed class TrustedClients
     /// <param name="ctx">The request to answer.</param>
     /// <param name="account">The account as it was when the password was checked.</param>
     /// <param name="client">The client's address as <see cref="ClientNetwork"/> writes it.</param>
-    public async Task RememberAsync(HttpContext ctx, AccountSessionState account, string client)
+    /// <param name="knownBefore">
+    /// Given when the client has not shown the second factor this time: it then stays what it was to the
+    /// account, the same browser and the same address, and does not become known as anything else. A
+    /// known browser or address may get some codes wrong, so nobody without the second factor gets a new one.
+    /// </param>
+    public async Task RememberAsync(HttpContext ctx, AccountSessionState account, string client, ClientTrust? knownBefore = null)
     {
         var policy = _settings.Lockout;
         var now = _time.GetUtcNow();
 
         // A new one every time, so failures counted for a stolen copy are not held against its owner.
-        if (policy.TrustDevices) IssueCookie(ctx, account, now, policy.DeviceDays);
+        if (policy.TrustDevices && knownBefore is not { Device: null })
+            IssueCookie(ctx, account, knownBefore?.Device ?? Guid.NewGuid(), now, policy.DeviceDays);
 
-        if (!policy.TrustKnownAddresses || client == ClientNetwork.Unknown) return;
+        if (!policy.TrustKnownAddresses || client == ClientNetwork.Unknown || knownBefore is { KnownAddress: false }) return;
         try
         {
             if (!await _addresses.RememberAsync(account, client, now, now.AddDays(-policy.KnownAddressDays))) return;
@@ -130,10 +137,10 @@ public sealed class TrustedClients
 
     private sealed record DeviceCookie(Guid AccountId, Guid Id, DateTimeOffset SignedInAt, string Stamp);
 
-    private void IssueCookie(HttpContext ctx, AccountSessionState account, DateTimeOffset now, int days)
+    private void IssueCookie(HttpContext ctx, AccountSessionState account, Guid device, DateTimeOffset now, int days)
     {
-        var content = string.Join('|', account.Id.ToString("N"), Guid.NewGuid().ToString("N"),
-            now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), StampOf(account.Id, account.PasswordHash));
+        var content = string.Join('|', account.Id.ToString("N"), device.ToString("N"),
+            now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), StampOf(account.Id, account.PasswordHash, account.TwoFactorId));
         ctx.Response.Cookies.Append(_cookieName, _protector.Protect(content), new CookieOptions
         {
             HttpOnly = true,
@@ -168,9 +175,11 @@ public sealed class TrustedClients
     }
 
     /// <summary>
-    /// A fingerprint of the account's password hash, so that the cookie is worth nothing once the
-    /// account has another password. Nothing about the password can be told from it.
+    /// A fingerprint of the account's password hash and two-factor authentication, so that the cookie is
+    /// worth nothing once the account has another password, or a second factor the browser never showed.
+    /// Nothing about the password can be told from it.
     /// </summary>
-    private static string StampOf(Guid accountId, string passwordHash) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"hedgehog-device-stamp-v1|{accountId:N}|{passwordHash}")));
+    private static string StampOf(Guid accountId, string passwordHash, Guid? twoFactorId) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"hedgehog-device-stamp-v1|{accountId:N}|{passwordHash}{(twoFactorId is { } id ? $"|{id:N}" : "")}")));
 }
