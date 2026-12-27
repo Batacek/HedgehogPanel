@@ -81,7 +81,8 @@ public class HedgehogWebApplicationFactory : WebApplicationFactory<Program>, IAs
             // Tests seed security events and sessions from long ago; the hourly cleanups would
             // delete them behind their backs. Tests of the cleanups run them themselves.
             foreach (var cleanup in services.Where(s => s.ServiceType == typeof(IHostedService)
-                         && (s.ImplementationType == typeof(AuditLogRetention) || s.ImplementationType == typeof(SessionCleanup))).ToList())
+                         && (s.ImplementationType == typeof(AuditLogRetention) || s.ImplementationType == typeof(SessionCleanup)
+                             || s.ImplementationType == typeof(KnownAddressCleanup))).ToList())
                 services.Remove(cleanup);
         });
         if (DisableAntiforgery)
