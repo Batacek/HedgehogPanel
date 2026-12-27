@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
 using HedgehogPanel.Application.Contracts.Logging;
+using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Extensions;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
@@ -23,6 +24,8 @@ namespace HedgehogPanel.API.Auth;
 
 public static class AuthEndpoints
 {
+    public const string CodeRateLimitPolicy = "CodeRateLimit";
+
     private static readonly ILoggerService Logger = HedgehogLogger.ForContext(typeof(AuthEndpoints));
 
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
@@ -30,7 +33,7 @@ public static class AuthEndpoints
         Logger.Information("Mapping Auth endpoints...");
         
         // Login API
-        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, IUserSessionRepository sessions, TrustedClients trustedClients, IDataProvider dataProvider, IPanelSettings settings, HedgehogConfig config) =>
+        endpoints.MapPost("/api/login", async (HttpContext ctx, LoginRequest req, IAccountLockoutService lockoutSvc, IAccountService accountService, IAccountRepository accounts, TrustedClients trustedClients, PendingSignIns pendingSignIns, IPanelSettings settings, HedgehogConfig config) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Password))
             {
@@ -91,46 +94,23 @@ public static class AuthEndpoints
                 // was checked against, which need not be the one stored by now.
                 state = state with { PasswordHash = authenticated.PasswordHash };
 
-                // Warmup cache - fire-and-forget (no await, no wrapper)
-                _ = dataProvider.WarmupAsync(account.Guid);
-
-                // A session lasts the lifetime set in the panel from now; it outlives the browser only
-                // when the user asked to stay signed in and may.
-                var staySignedIn = req.StaySignedIn == true && SessionPolicy.MayStaySignedIn(settings, state);
-
-                // Stored before the cookie is made: if that fails, nobody is signed in. A session
-                // this browser already has ends with it, since its cookie is replaced and nobody
-                // could sign it out any more.
-                var session = SessionCookie.NewSession(ctx, account.Guid, staySignedIn, ctx.RequestServices.GetRequiredService<TimeProvider>());
-                Guid? replaced = Guid.TryParse(ctx.User.FindFirst(SessionPolicy.IdClaimType)?.Value, out var current) ? current : null;
-                if (!await sessions.StartAsync(session, state, replaced))
+                if (state.TwoFactorId != null)
                 {
-                    // The password, or whether the account is an administrator, changed during the sign-in.
+                    // Half of a sign-in: no session, the client is not known by it, and earlier failures stay.
+                    pendingSignIns.Begin(ctx, state, req.StaySignedIn == true);
+                    Logger.Information("The password for user {Username} from {IP} was right; a code is needed too.", username, ip);
+                    return Results.Ok(new { success = false, twoFactorRequired = true, lockoutTimeRemaining = (string?)null });
+                }
+
+                if (await SignInAsync(ctx, account, state, req.StaySignedIn == true, client, "password", attempt) is not { } session)
+                {
+                    // The password, two-factor authentication or whether the account is an administrator changed during the sign-in.
                     throw new UnauthorizedAccessException("Invalid username or password.");
                 }
 
-                // FullName is empty, never null, for an account without names, such as one from the setup.
-                await SessionCookie.IssueAsync(ctx, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName,
-                    state, session, settings);
-
-                // Reset failed attempts after success
-                attempt.Succeed();
-                await trustedClients.RememberAsync(ctx, state, client);
-                Logger.Information("User {Username} authenticated successfully from {IP}.", username, ip);
-
-                await Logger.LogSecurityEventAsync(new SecurityEvent(
-                    "User.Login.Success",
-                    account.Guid,
-                    null,
-                    ip,
-                    ctx.Request.Headers["User-Agent"],
-                    true,
-                    new { authMethod = "password" }
-                ));
-
                 // The session lives only in the HttpOnly cookie, so nothing in the response body
                 // can be read and carried off by a script on the page.
-                return Results.Ok(new { success = true, staySignedIn, lockoutTimeRemaining = (string?)null });
+                return Results.Ok(new { success = true, staySignedIn = session.Persistent, lockoutTimeRemaining = (string?)null });
             }
             catch (UnauthorizedAccessException)
             {
@@ -158,8 +138,64 @@ public static class AuthEndpoints
             }
         })
         .AllowAnonymous()
+        .NoStore()
         .RequireHttps()
         .RequireRateLimiting("LoginRateLimit");
+
+        // The second step for an account with two-factor authentication. The cookie of the first one
+        // stands for the password; everything else is looked up and compared again.
+        endpoints.MapPost("/api/login/two-factor", async (HttpContext ctx, CodeRequest? req, PendingSignIns pendingSignIns, IAccountRepository accounts,
+            ITwoFactorRepository twoFactor, TrustedClients trustedClients, IAccountLockoutService lockoutSvc, TimeProvider time, HedgehogConfig config) =>
+        {
+            IResult Expired()
+            {
+                pendingSignIns.End(ctx);
+                return Results.Json(new { error = "Your sign-in has expired. Enter your password again.", failure = "SignInExpired" },
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            if (pendingSignIns.Find(ctx) is not { } pending) return Expired();
+            var state = await accounts.GetSessionStateAsync(pending.AccountId);
+            var account = await accounts.GetByGuidAsync(pending.AccountId);
+            // Deleted, locked or changed since the password was checked, or two-factor authentication was turned off.
+            if (state?.TwoFactorId is null || account is null || !SessionStamp.Matches(pending.Stamp, state)) return Expired();
+
+            var client = ClientNetwork.KeyOf(ctx.Connection.RemoteIpAddress, config.Security.RateLimit);
+            var trust = await trustedClients.FindAsync(ctx, state.Username, client);
+            if (CodeAnswers.Read(req?.Code, trust, client, time.GetUtcNow()) is not { } code) return CodeAnswers.NotACode();
+
+            var check = await twoFactor.CheckAsync(state, code);
+            if (check.Outcome == CodeOutcome.AccountChanged) return Expired();
+            if (check.Outcome != CodeOutcome.Right)
+                return await CodeAnswers.RefuseAsync(ctx, Logger, state, check, "signing in", StatusCodes.Status401Unauthorized);
+
+            if (check.IsRecoveryCode)
+            {
+                Logger.Warning("User {Username} used a recovery code; {Left} are left.", state.Username, check.RecoveryCodesLeft ?? 0);
+                await Logger.LogSecurityEventAsync(new SecurityEvent(
+                    "User.TwoFactor.RecoveryCodeUsed",
+                    state.Id,
+                    null,
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    ctx.Request.Headers["User-Agent"],
+                    true,
+                    new { username = state.Username, recoveryCodesLeft = check.RecoveryCodesLeft }
+                ));
+            }
+
+            // Wrong passwords of this client are forgiven now, not in the first step. None when somebody
+            // else locked the account meanwhile: this sign-in no longer has anything to do with that.
+            using var attempt = lockoutSvc.TryBegin(state.Username, client, trust.KnownAddress, trust.Device, out _);
+            var method = check.IsRecoveryCode ? "password and recovery code" : "password and code";
+            if (await SignInAsync(ctx, account, state, pending.StaySignedIn, client, method, attempt) is not { } session) return Expired();
+
+            pendingSignIns.End(ctx);
+            return Results.Ok(new { success = true, staySignedIn = session.Persistent, recoveryCodesLeft = check.RecoveryCodesLeft });
+        })
+        .AllowAnonymous()
+        .NoStore()
+        .RequireHttps()
+        .RequireRateLimiting(CodeRateLimitPolicy);
 
         // What the sign-in form offers, read before anyone is signed in. Whether an account may
         // stay signed in is decided at sign-in; this only says whether anyone may.
@@ -195,7 +231,8 @@ public static class AuthEndpoints
         });
 
         // Who am I
-        endpoints.MapGet("/api/me", async (HttpContext ctx, IPanelModeProvider panelMode, ILocalIdRegistry localIds, PasswordPolicy passwordPolicy) =>
+        endpoints.MapGet("/api/me", async (HttpContext ctx, IPanelModeProvider panelMode, ILocalIdRegistry localIds, PasswordPolicy passwordPolicy,
+            ITwoFactorRepository twoFactor, TimeProvider time) =>
         {
             if (ctx.User?.Identity?.IsAuthenticated == true)
             {
@@ -208,12 +245,23 @@ public static class AuthEndpoints
                 var isAdmin = ctx.User.IsInRole("Admin") || ctx.User.Claims.Any(c => c.Type == ClaimTypes.Role && c.Value == "Admin");
                 Logger.Debug("Retrieved info for user {Username}.", username);
                 var localId = await LoadOwnAddressAsync(ctx, localIds);
+                var twoFactorStatus = await twoFactor.GetStatusAsync(Guid.Parse(ctx.User.FindFirst("guid")!.Value), time.GetUtcNow());
                 // The mode lets the app warn that it runs as a demo; the minimum is for the forms that set a password.
                 return Results.Ok(new
                 {
                     username, displayName, isAdmin, mode = panelMode.Mode.ToString(),
                     localId = localId?.LocalId, localDn = localId?.LocalDn,
-                    passwordMinLength = passwordPolicy.MinLength
+                    passwordMinLength = passwordPolicy.MinLength,
+                    // A member of the admin group who gets the rights only with two-factor authentication.
+                    adminRightsWithheld = ctx.User.HasClaim(c => c.Type == AdministratorRights.WithheldClaimType),
+                    // Null while it is off. The rest is what its owner should know without looking for it.
+                    twoFactor = twoFactorStatus == null ? null : new
+                    {
+                        recoveryCodesLeft = twoFactorStatus.RecoveryCodesLeft,
+                        fewRecoveryCodes = twoFactorStatus.RecoveryCodesLeft <= RecoveryCodes.Few,
+                        wrongCodes = twoFactorStatus.WrongCodes,
+                        lastWrongCodeAt = twoFactorStatus.LastWrongCodeAt
+                    }
                 });
             }
             Logger.Warning("Unauthenticated request to /api/me.");
@@ -221,6 +269,53 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         return endpoints;
+    }
+
+    /// <summary>
+    /// Signs somebody in who has shown everything the account asks for: starts the session, forgets the
+    /// failures of <paramref name="attempt"/>, makes the client known and records it.
+    /// </summary>
+    /// <returns>The session, or null when the account is no longer as <paramref name="state"/> says and nothing happened.</returns>
+    private static async Task<NewUserSession?> SignInAsync(
+        HttpContext ctx, Account account, AccountSessionState state, bool staySignedIn, string client, string authMethod, ISignInAttempt? attempt)
+    {
+        var services = ctx.RequestServices;
+        var settings = services.GetRequiredService<IPanelSettings>();
+
+        // Warmup cache - fire-and-forget (no await, no wrapper)
+        _ = services.GetRequiredService<IDataProvider>().WarmupAsync(account.Guid);
+
+        // A session lasts the lifetime set in the panel from now; it outlives the browser only
+        // when the user asked to stay signed in and may.
+        var session = SessionCookie.NewSession(ctx, account.Guid, staySignedIn && SessionPolicy.MayStaySignedIn(settings, state),
+            services.GetRequiredService<TimeProvider>());
+
+        // Stored before the cookie is made: if that fails, nobody is signed in. A session
+        // this browser already has ends with it, since its cookie is replaced and nobody
+        // could sign it out any more.
+        Guid? replaced = Guid.TryParse(ctx.User.FindFirst(SessionPolicy.IdClaimType)?.Value, out var current) ? current : null;
+        if (!await services.GetRequiredService<IUserSessionRepository>().StartAsync(session, state, replaced)) return null;
+
+        // FullName is empty, never null, for an account without names, such as one from the setup.
+        await SessionCookie.IssueAsync(ctx, string.IsNullOrWhiteSpace(account.FullName) ? account.Username : account.FullName,
+            state, session, settings);
+
+        // Reset failed attempts after success
+        attempt?.Succeed();
+        await services.GetRequiredService<TrustedClients>().RememberAsync(ctx, state, client);
+        var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        Logger.Information("User {Username} authenticated successfully from {IP}.", state.Username, ip);
+
+        await Logger.LogSecurityEventAsync(new SecurityEvent(
+            "User.Login.Success",
+            account.Guid,
+            null,
+            ip,
+            ctx.Request.Headers["User-Agent"],
+            true,
+            new { authMethod }
+        ));
+        return session;
     }
 
     /// <summary>The user's own short address; none when it cannot be read.</summary>
@@ -257,4 +352,5 @@ public static class AuthEndpoints
     }
 
     public record LoginRequest(string Username, string Password, bool? StaySignedIn = null);
+    public record CodeRequest(string? Code);
 }
