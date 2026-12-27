@@ -119,6 +119,7 @@ public interface IAccountService
     /// A <c>bool</c> value indicating whether the account was successfully deleted.
     /// <c>true</c> if the account was deleted; otherwise, <c>false</c>.
     /// </returns>
+    /// <exception cref="HedgehogPanel.Application.Exceptions.ValidationException">It is the built-in administrator.</exception>
     Task<bool> DeleteAccountAsync(string username);
 
     /// <summary>
