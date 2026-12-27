@@ -31,6 +31,7 @@ public class EndpointAccessTests : IClassFixture<HedgehogWebApplicationFactory>
         "GET /html/login.html",
         "GET /html/setup.html",
         "POST /api/login",
+        "POST /api/login/two-factor", // the second step, which needs the cookie of the first
         "POST /api/setup/complete",
         "POST /api/setup/start"
     ];
@@ -39,11 +40,16 @@ public class EndpointAccessTests : IClassFixture<HedgehogWebApplicationFactory>
     [
         "DELETE /api/local-ids/servers/{id}",
         "DELETE /api/local-ids/services/{id}",
+        "GET /api/account/two-factor", // one's own: whether it is on and how many recovery codes are left
         "GET /api/local-ids/resolve",
         "GET /api/me",
         "GET /api/nodes",
         "GET /api/servers",
         "POST /api/account/password", // one's own, and only with the current one
+        "POST /api/account/two-factor/disable", // one's own, and only with the current password and a code
+        "POST /api/account/two-factor/enable", // one's own, and only with what setup gave this session
+        "POST /api/account/two-factor/recovery-codes", // one's own, and only with the current password and a code
+        "POST /api/account/two-factor/setup", // one's own, and only with the current password
         "POST /api/logout",
         "PUT /api/local-ids/servers/{id}",
         "PUT /api/local-ids/services/{id}"
