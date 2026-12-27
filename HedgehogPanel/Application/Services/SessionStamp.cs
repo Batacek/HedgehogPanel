@@ -8,8 +8,8 @@ using HedgehogPanel.Application.Repositories;
 namespace HedgehogPanel.Application.Services;
 
 /// <summary>
-/// A fingerprint of what a session depends on: the account, its username, its password hash
-/// and whether it is an administrator. It is stored in the session cookie at sign-in and
+/// A fingerprint of what a session depends on: the account, its username, its password hash,
+/// whether it is an administrator and its two-factor authentication. It is stored in the session cookie at sign-in and
 /// compared with the account's current state on every request, so a change to any of these
 /// ends the sessions from before it. The cookie is encrypted, so the fingerprint never
 /// reaches the browser in readable form.
@@ -33,6 +33,8 @@ public static class SessionStamp
         Append(hash, state.Username);
         Append(hash, state.PasswordHash);
         Append(hash, state.IsAdmin ? "admin" : "user");
+        // Left out while it is off, so sessions from before there was such a thing go on.
+        if (state.TwoFactorId is { } twoFactor) Append(hash, twoFactor.ToString("N"));
         return Base64Url.EncodeToString(hash.GetHashAndReset());
     }
 
