@@ -80,6 +80,10 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.user_sessions') IS NOT NULL"));
         Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.user_known_addresses') IS NOT NULL"));
 
+        // Two-factor authentication.
+        foreach (var table in new[] { "user_totp", "user_recovery_codes", "user_wrong_codes" })
+            Assert.True(await ScalarAsync<bool>($"SELECT to_regclass('public.{table}') IS NOT NULL"));
+
         // Limits for the length of text.
         Assert.Equal(12, (await LengthChecksAsync()).Length);
 
@@ -174,6 +178,33 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
         await ExecuteAsync("INSERT INTO user_known_addresses (user_uuid, client, last_signed_in_at) SELECT uuid, '203.0.113.9', now() FROM users");
         await ExecuteAsync("DELETE FROM users");
         Assert.Equal(0L, await ScalarAsync<long>("SELECT count(*) FROM user_known_addresses"));
+    }
+
+    [Fact]
+    public async Task TwoFactorAuthentication_IsAddedToADatabaseAtVersion8_AndIsOffForEverybody()
+    {
+        var created = await SchemaAsync();
+        await ExecuteAsync("""
+            DROP TABLE user_totp, user_recovery_codes, user_wrong_codes;
+            DELETE FROM schema_migrations WHERE version >= 9;
+            INSERT INTO users (username, email, password_hash) VALUES ('kept', 'kept@hedgehog.batacek.eu', 'hash');
+            INSERT INTO user_known_addresses (user_uuid, client, last_signed_in_at) SELECT uuid, '203.0.113.9', now() FROM users;
+            """);
+        Assert.Equal(8, await Migrator.CurrentVersionAsync());
+
+        Assert.Equal(SchemaMigrator.Migrations.Count - 8, await Migrator.MigrateAsync());
+
+        Assert.Equal(created, await SchemaAsync());
+        Assert.Equal(1L, await ScalarAsync<long>("SELECT count(*) FROM users u JOIN user_known_addresses k ON k.user_uuid = u.uuid WHERE username = 'kept' AND password_hash = 'hash'"));
+        Assert.Equal(0L, await ScalarAsync<long>("SELECT count(*) FROM user_totp"));
+        await ExecuteAsync("""
+            INSERT INTO user_totp (user_uuid, uuid, secret, last_step, enabled_at) SELECT uuid, gen_random_uuid(), 'enc1:x', 1, now() FROM users;
+            INSERT INTO user_recovery_codes (user_uuid, code_hash) SELECT uuid, 'x' FROM users;
+            INSERT INTO user_wrong_codes (user_uuid, allowance, client, failed_at) SELECT uuid, 'others', '203.0.113.9', now() FROM users;
+            DELETE FROM users;
+            """);
+        Assert.Equal(0L, await ScalarAsync<long>(
+            "SELECT (SELECT count(*) FROM user_totp) + (SELECT count(*) FROM user_recovery_codes) + (SELECT count(*) FROM user_wrong_codes)"));
     }
 
     [Fact]
@@ -364,6 +395,9 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     /// <summary>The schema as it was before the panel recorded versions.</summary>
     private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync(DropTextLimits + """
         DROP TABLE schema_migrations;
+        DROP TABLE user_totp;
+        DROP TABLE user_recovery_codes;
+        DROP TABLE user_wrong_codes;
         DROP TABLE user_known_addresses;
         DROP TABLE user_sessions;
         DROP TABLE panel_settings;
