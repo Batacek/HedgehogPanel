@@ -76,8 +76,9 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
             Assert.True(await ScalarAsync<bool>(
                 $"SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = '{table}' AND column_name = 'stay_signed_in_denied')"));
 
-        // Stored sessions.
+        // Stored sessions, and the addresses accounts signed in from.
         Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.user_sessions') IS NOT NULL"));
+        Assert.True(await ScalarAsync<bool>("SELECT to_regclass('public.user_known_addresses') IS NOT NULL"));
 
         // Limits for the length of text.
         Assert.Equal(12, (await LengthChecksAsync()).Length);
@@ -156,6 +157,57 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task KnownAddresses_AreAddedToADatabaseAtVersion7_AndGoWithTheirAccount()
+    {
+        var created = await SchemaAsync();
+        await ExecuteAsync("""
+            DROP TABLE user_known_addresses;
+            DELETE FROM schema_migrations WHERE version >= 8;
+            INSERT INTO users (username, email, password_hash) VALUES ('kept', 'kept@hedgehog.batacek.eu', 'hash');
+            """);
+        Assert.Equal(7, await Migrator.CurrentVersionAsync());
+
+        Assert.Equal(SchemaMigrator.Migrations.Count - 7, await Migrator.MigrateAsync());
+
+        Assert.Equal(created, await SchemaAsync());
+        Assert.Equal(1L, await ScalarAsync<long>("SELECT count(*) FROM users WHERE username = 'kept' AND password_hash = 'hash'"));
+        await ExecuteAsync("INSERT INTO user_known_addresses (user_uuid, client, last_signed_in_at) SELECT uuid, '203.0.113.9', now() FROM users");
+        await ExecuteAsync("DELETE FROM users");
+        Assert.Equal(0L, await ScalarAsync<long>("SELECT count(*) FROM user_known_addresses"));
+    }
+
+    [Fact]
+    public async Task ThePanelsRestrictedRole_MayUseATableAMigrationAdds()
+    {
+        // As compose.yaml sets it up: the administrator's role changes the schema, the panel's has the rows.
+        var role = $"hh_app_test_{Guid.NewGuid():N}"[..40];
+        await ExecuteAsync("DROP TABLE user_known_addresses; DELETE FROM schema_migrations WHERE version >= 8");
+        try
+        {
+            await ExecuteAsync($"CREATE ROLE {role}");
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            // The test database's user may not create roles; nothing to check then.
+            return;
+        }
+
+        try
+        {
+            await ExecuteAsync($"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}");
+
+            await Migrator.MigrateAsync();
+
+            foreach (var right in new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })
+                Assert.True(await ScalarAsync<bool>($"SELECT has_table_privilege('{role}', 'user_known_addresses', '{right}')"));
+        }
+        finally
+        {
+            await ExecuteAsync($"DROP OWNED BY {role}; DROP ROLE {role}");
+        }
+    }
+
+    [Fact]
     public async Task TextLimits_AreAdded_AndTheLimitsAreThoseThePanelChecks()
     {
         await TakeBackToVersion6Async();
@@ -221,16 +273,17 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     public async Task TextLimits_CanBeAppliedAgain()
     {
         var created = await SchemaAsync();
-        await ExecuteAsync("DELETE FROM schema_migrations WHERE version = 7; ALTER TABLE groups DROP CONSTRAINT groups_name_length_check");
+        var fromVersion7 = SchemaMigrator.Migrations.Count - 6;
+        await ExecuteAsync("DELETE FROM schema_migrations WHERE version >= 7; ALTER TABLE groups DROP CONSTRAINT groups_name_length_check");
 
         // Some of the constraints are there already, as after an attempt by hand.
         var migrator = Migrator;
-        Assert.Equal(1, await migrator.MigrateAsync());
+        Assert.Equal(fromVersion7, await migrator.MigrateAsync());
         Assert.Equal(created, await SchemaAsync());
         Assert.Empty(migrator.Warnings);
 
-        await ExecuteAsync("DELETE FROM schema_migrations WHERE version = 7");
-        Assert.Equal(1, await Migrator.MigrateAsync());
+        await ExecuteAsync("DELETE FROM schema_migrations WHERE version >= 7");
+        Assert.Equal(fromVersion7, await Migrator.MigrateAsync());
         Assert.Equal(created, await SchemaAsync());
     }
 
@@ -311,6 +364,7 @@ public sealed class SchemaMigratorTests : IAsyncLifetime
     /// <summary>The schema as it was before the panel recorded versions.</summary>
     private Task TakeBackToBeforeVersionsAsync() => ExecuteAsync(DropTextLimits + """
         DROP TABLE schema_migrations;
+        DROP TABLE user_known_addresses;
         DROP TABLE user_sessions;
         DROP TABLE panel_settings;
         ALTER TABLE users DROP COLUMN stay_signed_in_denied;
