@@ -10,6 +10,7 @@ using HedgehogPanel.Infrastructure.Persistence.Store;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Exceptions;
+using HedgehogPanel.Domain.Entities;
 using HedgehogPanel.Domain.Exceptions;
 using Npgsql;
 using Microsoft.AspNetCore.Builder;
@@ -69,7 +70,7 @@ public static class AdminEndpoints
             }));
         }).RequireAuthorization();
 
-        group.MapPost("/users", async (HttpContext ctx, CreateUserRequest req, IAccountService accountService, PasswordPolicy passwordPolicy) =>
+        group.MapPost("/users", async (HttpContext ctx, CreateUserRequest req, IAccountService accountService, IGroupService groupService, PasswordPolicy passwordPolicy) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrEmpty(req.Password))
                 return Results.BadRequest(new { error = "Missing required fields." });
@@ -95,12 +96,21 @@ public static class AdminEndpoints
             if (passwordProblem != null)
                 return Results.BadRequest(new { error = passwordProblem });
 
+            // Looked up before anything is created. The name is matched exactly, as everywhere in the API.
+            Group? memberOf = null;
+            if (!string.IsNullOrWhiteSpace(req.Group))
+            {
+                memberOf = await groupService.GetGroupByNameAsync(req.Group.Trim());
+                if (memberOf is null) return Results.BadRequest(new { error = "Group not found." });
+            }
+
             try
             {
                 var acc = await accountService.CreateAccountAsync(req.Username.Trim(), req.Email.Trim(), req.Password,
                     string.IsNullOrWhiteSpace(req.FirstName) ? null : req.FirstName?.Trim(),
                     string.IsNullOrWhiteSpace(req.MiddleName) ? null : req.MiddleName?.Trim(),
-                    string.IsNullOrWhiteSpace(req.LastName) ? null : req.LastName?.Trim());
+                    string.IsNullOrWhiteSpace(req.LastName) ? null : req.LastName?.Trim(),
+                    memberOf);
 
                 await Logger.LogSecurityEventAsync(new SecurityEvent(
                     "User.Created",
@@ -109,7 +119,7 @@ public static class AdminEndpoints
                     ip,
                     userAgent,
                     true,
-                    new { performedBy = "admin" }
+                    new { username = acc.Username, group = memberOf?.Name, performedBy = "admin" }
                 ));
 
                 return Results.Ok(new
@@ -125,6 +135,11 @@ public static class AdminEndpoints
             {
                 Logger.Warning(ex, "Constraint violation creating user {Username}", req.Username);
                 return Results.Conflict(new { error = "A user with the same username or email already exists." });
+            }
+            catch (EntityNotFoundException)
+            {
+                // Deleted since it was looked up. Without it the user would lack what the administrator chose, so there is no user.
+                return Results.BadRequest(new { error = "Group not found." });
             }
             // Anything else goes to the global exception handler, which logs it and answers
             // with a generic message instead of the exception's own text.
@@ -389,7 +404,7 @@ public static class AdminEndpoints
         return endpoints;
     }
 
-    public record CreateUserRequest(string Username, string Email, string Password, string? FirstName, string? MiddleName, string? LastName);
+    public record CreateUserRequest(string Username, string Email, string Password, string? FirstName, string? MiddleName, string? LastName, string? Group = null);
     public record CreateServerRequest(string Name, string? Description, string? OwnerUsername);
     public record SetPasswordRequest(string? NewPassword);
     public record UnlockUserRequest(string? ClientIp);
