@@ -108,6 +108,10 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
         else if (now - session.LastSeenAt >= LastSeenInterval)
             // Not awaited: the request does not depend on it.
             _ = TouchAsync(sessionId, now);
+
+        // For this request only; the cookie stays as it is.
+        if (context.Principal is { } accepted && state is not null && AdministratorRights.AreWithheld(_settings, state))
+            context.ReplacePrincipal(AdministratorRights.Withhold(accepted));
     }
 
     /// <summary>An API request gets 401, which a script can tell from success; a page request goes to the sign-in page.</summary>
