@@ -51,6 +51,7 @@ const AdminUsersPage = () => {
   const [busy, setBusy] = React.useState(false);
   /* Counts created users: each one gives the form a new key, which empties it, and draws the list again. */
   const [created, setCreated] = React.useState(0);
+  const [, setResets] = React.useState(0);
   /* From window, where the groups page puts the groups it has just changed. */
   const groups = window.GROUPS;
   /* Never simply the first group, which may be the one of administrators. */
@@ -142,9 +143,13 @@ const AdminUsersPage = () => {
     }
   }, u.firstname, " ", u.lastname), /*#__PURE__*/React.createElement("span", {
     className: "sub mono"
-  }, "@", u.username)))), /*#__PURE__*/React.createElement("td", null, u.email), /*#__PURE__*/React.createElement("td", null, u.isAdmin ? /*#__PURE__*/React.createElement(Pill, {
+  }, "@", u.username)))), /*#__PURE__*/React.createElement("td", null, u.email), /*#__PURE__*/React.createElement("td", {
+    className: "pills"
+  }, u.isAdmin ? /*#__PURE__*/React.createElement(Pill, {
     tone: "accent"
-  }, "admin") : /*#__PURE__*/React.createElement(Pill, null, u.group || t("admin.users.create.nogroup"))), /*#__PURE__*/React.createElement("td", {
+  }, "admin") : /*#__PURE__*/React.createElement(Pill, null, u.group || t("admin.users.create.nogroup")), u.twoFactor && /*#__PURE__*/React.createElement(Pill, {
+    tone: "ok"
+  }, "2FA")), /*#__PURE__*/React.createElement("td", {
     className: "mono"
   }, fmtAbs(u.createdAt)), /*#__PURE__*/React.createElement("td", {
     className: "actions"
@@ -152,6 +157,9 @@ const AdminUsersPage = () => {
     user: u
   }), /*#__PURE__*/React.createElement(UnlockAction, {
     user: u
+  }), /*#__PURE__*/React.createElement(ResetTwoFactorAction, {
+    user: u,
+    onReset: () => setResets(n => n + 1)
   }), /*#__PURE__*/React.createElement("button", {
     className: "btn ghost sm"
   }, /*#__PURE__*/React.createElement(Icon, {
@@ -461,6 +469,82 @@ const UnlockAction = ({
       fontSize: 13
     }
   }, t("admin.users.unlock.h")), error && h("div", {
+    className: "note danger",
+    role: "alert",
+    style: {
+      marginTop: 12
+    }
+  }, error))));
+};
+
+/* The button in a user's row and its dialog: turns the two-factor authentication of somebody off who
+   has lost the phone and the recovery codes, and signs them out everywhere. */
+const ResetTwoFactorAction = ({
+  user,
+  onReset
+}) => {
+  const t = useT();
+  const h = React.createElement;
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const [done, setDone] = React.useState(false);
+  const own = user.username === window.CURRENT_USER?.username;
+  const show = () => {
+    setError(null);
+    setDone(false);
+    setOpen(true);
+  };
+  const close = () => setOpen(false);
+  const reset = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await window.__hh_api(`/api/admin/users/${encodeURIComponent(user.username)}/two-factor`, {
+      method: "DELETE"
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (!res || !res.ok) {
+      setError(data.error || t("admin.users.reset2fa.failed"));
+      return;
+    }
+    user.twoFactor = false;
+    setDone(true);
+    onReset();
+  };
+  return h(React.Fragment, null, user.twoFactor && h("button", {
+    className: "btn ghost sm",
+    disabled: own,
+    title: t(own ? "admin.users.reset2fa.own" : "admin.users.reset2fa"),
+    "aria-label": t("admin.users.reset2fa") + ": " + user.username,
+    onClick: show
+  }, h(Icon, {
+    name: "shield",
+    size: 12
+  })), h(Modal, {
+    open,
+    onClose: close,
+    title: t("admin.users.reset2fa") + ": " + user.username,
+    footer: h(React.Fragment, null, h("button", {
+      className: "btn",
+      type: "button",
+      onClick: close
+    }, t(done ? "btn.close" : "btn.cancel")), !done && h("button", {
+      className: "btn danger",
+      type: "button",
+      disabled: busy,
+      onClick: reset
+    }, t("admin.users.reset2fa")))
+  }, done ? h("div", {
+    className: "note success",
+    role: "status"
+  }, t("admin.users.reset2fa.done")) : h(React.Fragment, null, h("p", {
+    style: {
+      margin: 0,
+      fontSize: 13
+    }
+  }, t("admin.users.reset2fa.h")), error && h("div", {
     className: "note danger",
     role: "alert",
     style: {
@@ -906,9 +990,9 @@ const AdminPermissionsPage = () => {
    usernames come from clients as they were — so it is only ever rendered as text. */
 const AUDIT_CATEGORIES = {
   all: null,
-  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.AddressRemembered", "User.Login.RateLimited"],
+  auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.AddressRemembered", "User.Login.RateLimited", "User.TwoFactor.Enabled", "User.TwoFactor.Disabled", "User.TwoFactor.RecoveryCodesRenewed", "User.TwoFactor.RecoveryCodeUsed", "User.TwoFactor.CodeFailed"],
   security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.HttpsRequired", "Security.EventsSuppressed", "Session.Revoked"],
-  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.PasswordSet", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Security.PasswordSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
+  admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.PasswordSet", "User.TwoFactor.Reset", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Security.PasswordSettingsUpdated", "Security.TwoFactorSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
   system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
 };
 const AUDIT_DECORATION = {
@@ -923,6 +1007,12 @@ const AUDIT_DECORATION = {
   "User.PasswordChanged": { ico: "key", tone: "ok" },
   "User.AddressRemembered": { ico: "globe", tone: "default" },
   "User.PasswordSet": { ico: "key", tone: "warn" },
+  "User.TwoFactor.Enabled": { ico: "shield", tone: "ok" },
+  "User.TwoFactor.Disabled": { ico: "shield", tone: "warn" },
+  "User.TwoFactor.Reset": { ico: "shield", tone: "warn" },
+  "User.TwoFactor.RecoveryCodesRenewed": { ico: "key", tone: "ok" },
+  "User.TwoFactor.RecoveryCodeUsed": { ico: "key", tone: "warn" },
+  "User.TwoFactor.CodeFailed": { ico: "alert", tone: "danger" },
   "User.StaySignedInChanged": { ico: "key", tone: "default" },
   "Group.StaySignedInChanged": { ico: "users", tone: "default" },
   "Security.AccountLockout": { ico: "lock", tone: "danger" },
@@ -935,6 +1025,7 @@ const AUDIT_DECORATION = {
   "Security.AuditRetentionUpdated": { ico: "settings", tone: "warn" },
   "Security.SessionSettingsUpdated": { ico: "settings", tone: "default" },
   "Security.PasswordSettingsUpdated": { ico: "settings", tone: "warn" },
+  "Security.TwoFactorSettingsUpdated": { ico: "settings", tone: "warn" },
   "Daemon.AuthorityAdded": { ico: "shield", tone: "warn" },
   "Daemon.AuthorityRemoved": { ico: "shield", tone: "default" },
   "Node.Created": { ico: "node", tone: "ok" },
@@ -1540,7 +1631,7 @@ const AdminSettingsPage = ({
   }), t("admin.settings.saved")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     onClick: save
-  }, t("btn.save"))), /*#__PURE__*/React.createElement(LockoutSettingsCard, null), /*#__PURE__*/React.createElement(PasswordSettingsCard, null), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
+  }, t("btn.save"))), /*#__PURE__*/React.createElement(LockoutSettingsCard, null), /*#__PURE__*/React.createElement(TwoFactorSettingsCard, null), /*#__PURE__*/React.createElement(PasswordSettingsCard, null), /*#__PURE__*/React.createElement(SessionSettingsCard, null), /*#__PURE__*/React.createElement(DaemonAuthoritiesCard, null));
 };
 
 /* What happens after failed sign-ins. Saved on its own, and only what was changed: a value that is
@@ -1720,6 +1811,93 @@ const LockoutSettingsCard = () => {
     className: "btn primary",
     type: "submit",
     disabled: busy || Object.keys(changes).length === 0
+  }, t("btn.save")))));
+};
+
+/* Whether administrators have their rights only with two-factor authentication. Saved on its own. */
+const TwoFactorSettingsCard = () => {
+  const t = useT();
+  const h = React.createElement;
+  const [settings, setSettings] = React.useState(null);
+  const [required, setRequired] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState(null);
+  const apply = d => {
+    setSettings(d);
+    setRequired(d.requiredForAdmins);
+  };
+  React.useEffect(() => {
+    window.__hh_api("/api/admin/settings/two-factor").then(r => r.ok ? r.json() : null).then(d => d && apply(d)).catch(() => {});
+  }, []);
+  const save = async e => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setNote(null);
+    const res = await window.__hh_api("/api/admin/settings/two-factor", {
+      method: "PUT",
+      body: JSON.stringify({
+        requiredForAdmins: required
+      })
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (res && res.ok) apply(data);
+    setNote(res && res.ok ? {
+      tone: "success",
+      text: t("admin.settings.saved")
+    } : {
+      tone: "danger",
+      text: data.failure === "TwoFactorNeeded" ? t("admin.twofa.own_first") : data.error || t("admin.settings.save_failed")
+    });
+  };
+  return settings && h("div", {
+    className: "card",
+    style: {
+      marginTop: 16
+    }
+  }, h("h3", {
+    style: {
+      marginTop: 0,
+      fontSize: 15
+    }
+  }, t("twofa.title")), h("p", {
+    style: {
+      color: "var(--text-mute)",
+      fontSize: 12.5,
+      marginTop: -4
+    }
+  }, t("admin.twofa.h")), note && h("div", {
+    className: "note " + note.tone,
+    role: note.tone === "danger" ? "alert" : "status",
+    style: {
+      marginBottom: 12
+    }
+  }, note.text), h("form", {
+    onSubmit: save
+  }, h("label", {
+    className: "check"
+  }, h("input", {
+    type: "checkbox",
+    id: "two-factor-required",
+    checked: required,
+    disabled: !settings.ownIsOn && !settings.requiredForAdmins,
+    onChange: e => setRequired(e.target.checked)
+  }), t("admin.twofa.require")), !settings.ownIsOn && !settings.requiredForAdmins && h("div", {
+    className: "note",
+    style: {
+      marginTop: 12
+    }
+  }, t("admin.twofa.own_first")), h("div", {
+    style: {
+      display: "flex",
+      justifyContent: "flex-end",
+      marginTop: 12
+    }
+  }, h("button", {
+    className: "btn primary",
+    type: "submit",
+    disabled: busy || required === settings.requiredForAdmins
   }, t("btn.save")))));
 };
 
