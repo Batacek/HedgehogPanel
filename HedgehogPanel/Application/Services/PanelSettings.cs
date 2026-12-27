@@ -28,8 +28,15 @@ public interface IPanelSettings
     /// <summary>Whether users may stay signed in after the browser closes, unless denied one by one or by group.</summary>
     bool StaySignedInAllowed { get; }
 
-    /// <summary>Checks and stores the session settings. Throws <see cref="ValidationException"/> for a lifetime out of range.</summary>
-    Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy);
+    /// <summary>After how many minutes without a request a session ends, unless it stays signed in; 0 means never.</summary>
+    int IdleTimeoutMinutes { get; }
+
+    /// <summary>
+    /// Checks and stores the session settings. The idle timeout stays as it is when
+    /// <paramref name="idleTimeoutMinutes"/> is null. Throws <see cref="ValidationException"/>,
+    /// and changes nothing, for a value out of range.
+    /// </summary>
+    Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy, int? idleTimeoutMinutes = null);
 
     /// <summary>The shortest password that can be set: the one set in the panel, otherwise the configured one.</summary>
     int PasswordMinLength { get; }
@@ -93,6 +100,18 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
     public const bool DefaultStaySignedInAllowed = true;
 
+    public const string IdleTimeoutKey = "sessions.idle_timeout_minutes";
+    public const int DefaultIdleTimeoutMinutes = 0;
+
+    /// <summary>
+    /// The shortest idle timeout. When a session was last used is known to a minute only, and
+    /// reading a page sends no requests, so less would end sessions people are still using.
+    /// </summary>
+    public const int MinIdleTimeoutMinutes = 5;
+
+    /// <summary>The longest idle timeout: a day. Beyond that, the lifetime is the setting to use.</summary>
+    public const int MaxIdleTimeoutMinutes = 24 * 60;
+
     public const string PasswordMinLengthKey = "passwords.min_length";
     public const int LowestPasswordMinLength = 1;
     public const int HighestPasswordMinLength = 64;
@@ -112,6 +131,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     private int _auditRetentionDays = DefaultAuditRetentionDays;
     private int _sessionLifetimeHours = DefaultSessionLifetimeHours;
     private int _staySignedInAllowed = DefaultStaySignedInAllowed ? 1 : 0;
+    private int _idleTimeoutMinutes = DefaultIdleTimeoutMinutes;
     private int _passwordMinLength;
     private int _passwordMinLengthIsSet;
     private volatile LockoutConfig _lockout;
@@ -143,6 +163,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
     public bool StaySignedInAllowed => Volatile.Read(ref _staySignedInAllowed) == 1;
 
+    public int IdleTimeoutMinutes => Volatile.Read(ref _idleTimeoutMinutes);
+
     public int PasswordMinLength => Volatile.Read(ref _passwordMinLength);
 
     public int DefaultPasswordMinLength { get; }
@@ -167,6 +189,12 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
             ? null
             : $"The session lifetime must be from {MinSessionLifetimeHours} to {MaxSessionLifetimeHours} hours.";
 
+    /// <summary>Why <paramref name="minutes"/> is not an acceptable idle timeout, or null when it is.</summary>
+    public static string? CheckIdleTimeoutMinutes(int minutes) =>
+        minutes == 0 || (minutes >= MinIdleTimeoutMinutes && minutes <= MaxIdleTimeoutMinutes)
+            ? null
+            : $"The time without activity must be 0 (never sign out for it) or from {MinIdleTimeoutMinutes} to {MaxIdleTimeoutMinutes} minutes.";
+
     /// <summary>Why <paramref name="days"/> is not an acceptable retention, or null when it is.</summary>
     public static string? CheckAuditRetentionDays(int days) =>
         days == 0 || (days >= MinAuditRetentionDays && days <= MaxAuditRetentionDays)
@@ -186,18 +214,22 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         }
     }
 
-    public async Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy)
+    public async Task SetSessionSettingsAsync(int lifetimeHours, bool staySignedInAllowed, Guid? updatedBy, int? idleTimeoutMinutes = null)
     {
-        var problem = CheckSessionLifetimeHours(lifetimeHours);
+        var problem = CheckSessionLifetimeHours(lifetimeHours)
+                      ?? (idleTimeoutMinutes is { } wanted ? CheckIdleTimeoutMinutes(wanted) : null);
         if (problem != null) throw new ValidationException(problem);
 
         await _repository.SetAsync(SessionLifetimeKey, lifetimeHours.ToString(CultureInfo.InvariantCulture), updatedBy);
         await _repository.SetAsync(StaySignedInAllowedKey, staySignedInAllowed ? "true" : "false", updatedBy);
+        if (idleTimeoutMinutes is { } idle)
+            await _repository.SetAsync(IdleTimeoutKey, idle.ToString(CultureInfo.InvariantCulture), updatedBy);
         lock (_lock)
         {
             _version++;
             Volatile.Write(ref _sessionLifetimeHours, lifetimeHours);
             Volatile.Write(ref _staySignedInAllowed, staySignedInAllowed ? 1 : 0);
+            Volatile.Write(ref _idleTimeoutMinutes, idleTimeoutMinutes ?? _idleTimeoutMinutes);
         }
     }
 
@@ -261,6 +293,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         var auditRetention = ReadInt(stored, AuditRetentionKey, DefaultAuditRetentionDays, CheckAuditRetentionDays);
         var sessionLifetime = ReadInt(stored, SessionLifetimeKey, DefaultSessionLifetimeHours, CheckSessionLifetimeHours);
         var staySignedIn = ReadBool(stored, StaySignedInAllowedKey, DefaultStaySignedInAllowed);
+        var idleTimeout = ReadInt(stored, IdleTimeoutKey, DefaultIdleTimeoutMinutes, CheckIdleTimeoutMinutes);
         var passwordMinLength = ReadInt(stored, PasswordMinLengthKey, DefaultPasswordMinLength, CheckPasswordMinLength);
         var lockout = ReadLockout(stored);
 
@@ -270,6 +303,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
             Volatile.Write(ref _auditRetentionDays, auditRetention);
             Volatile.Write(ref _sessionLifetimeHours, sessionLifetime);
             Volatile.Write(ref _staySignedInAllowed, staySignedIn ? 1 : 0);
+            Volatile.Write(ref _idleTimeoutMinutes, idleTimeout);
             Volatile.Write(ref _passwordMinLength, passwordMinLength);
             Volatile.Write(ref _passwordMinLengthIsSet, stored.ContainsKey(PasswordMinLengthKey) ? 1 : 0);
             _lockout = lockout;
