@@ -60,26 +60,36 @@ public static class PanelSettingsEndpoints
             if (request?.LifetimeHours is not int hours || request.StaySignedInAllowed is not bool staySignedIn)
                 return Results.BadRequest(new { error = "lifetimeHours and staySignedInAllowed are required." });
 
-            var before = new { lifetimeHours = settings.SessionLifetimeHours, staySignedInAllowed = settings.StaySignedInAllowed };
+            var before = new
+            {
+                lifetimeHours = settings.SessionLifetimeHours,
+                staySignedInAllowed = settings.StaySignedInAllowed,
+                idleMinutes = settings.IdleTimeoutMinutes
+            };
+            // A request without it, as they were before this setting existed, leaves it as it is.
+            var idleMinutes = request.IdleTimeoutMinutes ?? before.idleMinutes;
             try
             {
-                await settings.SetSessionSettingsAsync(hours, staySignedIn, Actor(ctx));
+                await settings.SetSessionSettingsAsync(hours, staySignedIn, Actor(ctx), request.IdleTimeoutMinutes);
             }
             catch (ValidationException ex)
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
 
-            if (before.lifetimeHours != hours || before.staySignedInAllowed != staySignedIn)
+            if (before.lifetimeHours != hours || before.staySignedInAllowed != staySignedIn || before.idleMinutes != idleMinutes)
             {
-                Logger.Warning("Session settings changed: lifetime {Before} -> {After} hours, stay signed in {AllowedBefore} -> {AllowedAfter}.",
-                    before.lifetimeHours, hours, before.staySignedInAllowed, staySignedIn);
+                Logger.Warning("Session settings changed: lifetime {Before} -> {After} hours, stay signed in {AllowedBefore} -> {AllowedAfter}, " +
+                               "idle timeout {IdleBefore} -> {IdleAfter} minutes.",
+                    before.lifetimeHours, hours, before.staySignedInAllowed, staySignedIn, before.idleMinutes, idleMinutes);
                 await AuditAsync(ctx, "Security.SessionSettingsUpdated", new
                 {
                     previousLifetimeHours = before.lifetimeHours,
                     lifetimeHours = hours,
                     previousStaySignedInAllowed = before.staySignedInAllowed,
-                    staySignedInAllowed = staySignedIn
+                    staySignedInAllowed = staySignedIn,
+                    previousIdleTimeoutMinutes = before.idleMinutes,
+                    idleTimeoutMinutes = idleMinutes
                 });
             }
             return Results.Ok(await SessionsViewAsync(settings, exceptions));
@@ -201,6 +211,10 @@ public static class PanelSettingsEndpoints
         minLifetimeHours = PanelSettings.MinSessionLifetimeHours,
         maxLifetimeHours = PanelSettings.MaxSessionLifetimeHours,
         staySignedInAllowed = settings.StaySignedInAllowed,
+        // Besides these bounds, 0 turns it off.
+        idleTimeoutMinutes = settings.IdleTimeoutMinutes,
+        minIdleTimeoutMinutes = PanelSettings.MinIdleTimeoutMinutes,
+        maxIdleTimeoutMinutes = PanelSettings.MaxIdleTimeoutMinutes,
         deniedUsers = (await exceptions.ListDeniedUsersAsync()).Select(u => new { id = u.Id, username = u.Name }),
         deniedGroups = (await exceptions.ListDeniedGroupsAsync()).Select(g => new { id = g.Id, name = g.Name })
     };
@@ -249,7 +263,7 @@ public static class PanelSettingsEndpoints
             ctx.Request.Headers["User-Agent"], true, metadata));
 
     public record AuditSettingsRequest(int? RetentionDays);
-    public record SessionSettingsRequest(int? LifetimeHours, bool? StaySignedInAllowed);
+    public record SessionSettingsRequest(int? LifetimeHours, bool? StaySignedInAllowed, int? IdleTimeoutMinutes = null);
     public record PasswordSettingsRequest(int? MinLength, bool? UseDefault);
     public record StaySignedInRequest(bool? Allowed);
 }
