@@ -45,6 +45,9 @@ public class GroupService : IGroupService
 
     public async Task<bool> DeleteGroupByNameAsync(string name)
     {
+        if (DefaultAccounts.IsAdminGroup(name))
+            throw new ValidationException("The 'admin' group cannot be deleted.");
+
         var group = await _groups.GetByNameAsync(name);
         if (group is null) return false;
         return await _groups.DeleteAsync(group.Guid);
