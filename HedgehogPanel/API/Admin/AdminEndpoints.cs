@@ -11,6 +11,7 @@ using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Security;
 using HedgehogPanel.Infrastructure.Exceptions;
 using HedgehogPanel.Domain.Exceptions;
+using HedgehogPanel.Extensions;
 using Npgsql;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -128,7 +129,7 @@ public static class AdminEndpoints
             }
             // Anything else goes to the global exception handler, which logs it and answers
             // with a generic message instead of the exception's own text.
-        }).RequireAuthorization();
+        }).RequireAuthorization().RequireHttps();
 
         group.MapDelete("/users/{username}", async (HttpContext ctx, string username, IAccountService accountService, IDataProvider dataProvider) =>
         {
@@ -202,7 +203,7 @@ public static class AdminEndpoints
             ));
 
             return Results.Ok(new { success = true });
-        }).RequireAuthorization();
+        }).RequireAuthorization().RequireHttps();
 
         group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest? req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
         {
