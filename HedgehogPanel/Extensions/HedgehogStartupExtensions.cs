@@ -151,10 +151,11 @@ public static class HedgehogStartupExtensions
         // The schema first: everything after it may rely on the current tables and columns.
         builder.Services.AddHostedService<SchemaMigrationStartup>();
 
-        // Daemon tokens are encrypted in the database with a key kept outside it.
+        // Daemon tokens and two-factor secrets are encrypted in the database with a key kept outside it.
         builder.Services.AddSingleton<SecretKey>();
         builder.Services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
         builder.Services.AddSingleton<INodeRepository, NodeRepository>();
+        builder.Services.AddSingleton<ITwoFactorRepository, TwoFactorRepository>();
         builder.Services.AddHostedService<DaemonTokenEncryption>();
         builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
         builder.Services.AddSingleton<ISecurityEventRepository, SecurityEventRepository>();
@@ -257,7 +258,22 @@ public static class HedgehogStartupExtensions
                 });
             });
 
-            // Changing one's own password: the same as for signing in, but counted apart from it.
+            // The second step of signing in, apart from the first one: each sign-in needs both. What keeps
+            // codes from being guessed is WrongCodeLimit, which counts for the account.
+            options.AddPolicy(AuthEndpoints.CodeRateLimitPolicy, httpContext =>
+            {
+                var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
+                return RateLimitPartition.GetSlidingWindowLimiter($"code:{ip}", _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(5),
+                    SegmentsPerWindow = 5,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+                });
+            });
+
+            // Changing one's own password or two-factor authentication: the same as for signing in, but counted apart from it.
             options.AddPolicy(AccountEndpoints.RateLimitPolicy, httpContext =>
             {
                 var ip = ClientNetwork.KeyOf(httpContext.Connection.RemoteIpAddress, config.Security.RateLimit);
@@ -317,6 +333,8 @@ public static class HedgehogStartupExtensions
         // One instance: it keeps the failed sign-ins in memory.
         builder.Services.AddSingleton<IAccountLockoutService, AccountLockoutService>();
         builder.Services.AddSingleton<TrustedClients>();
+        builder.Services.AddSingleton<PendingSignIns>();
+        builder.Services.AddSingleton<TwoFactorSetups>();
 
         logger.Information("Setting up authentication and authorization...");
         // The keys that protect the session cookie and the antiforgery tokens outlive the process.
