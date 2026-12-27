@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Exceptions;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -110,6 +113,55 @@ public static class PanelSettingsEndpoints
             return Results.Ok(PasswordsView(settings));
         });
 
+        group.MapGet("/lockout", (IPanelSettings settings) => Results.Ok(LockoutView(settings)));
+
+        // Takes any of the settings by name; the others stay as they are.
+        group.MapPut("/lockout", async (HttpContext ctx, Dictionary<string, JsonElement>? request, IPanelSettings settings) =>
+        {
+            var values = new Dictionary<LockoutSetting, object>();
+            var reset = false;
+            foreach (var (name, json) in request ?? [])
+            {
+                if (name.Equals("useDefault", StringComparison.OrdinalIgnoreCase) && json.ValueKind == JsonValueKind.True)
+                    reset = true;
+                else if (LockoutSettings.Find(name) is not { } setting)
+                    return Results.BadRequest(new { error = $"There is no lockout setting called \"{Shown(name)}\"." });
+                else if (setting.Parse(json) is { } value)
+                    values[setting] = value;
+                else
+                    return Results.BadRequest(new { error = $"{setting.Name} has no usable value." });
+            }
+            if (reset == values.Count > 0)
+                return Results.BadRequest(new { error = "Either lockout settings or \"useDefault\": true is required." });
+
+            var before = settings.Lockout;
+            var wasSet = settings.LockoutIsSet;
+            try
+            {
+                if (reset) await settings.ResetLockoutAsync();
+                else await settings.SetLockoutAsync(values, Actor(ctx));
+            }
+            catch (ValidationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+
+            var after = settings.Lockout;
+            var changes = new SortedDictionary<string, object>(StringComparer.Ordinal);
+            foreach (var setting in LockoutSettings.All.Where(s => s.Format(before) != s.Format(after)))
+            {
+                changes[setting.Name] = Shown(setting, after);
+                changes[$"previous{char.ToUpperInvariant(setting.Name[0])}{setting.Name[1..]}"] = Shown(setting, before);
+            }
+            if (changes.Count > 0 || wasSet != settings.LockoutIsSet)
+            {
+                Logger.Warning("The settings for failed sign-ins were changed: {Changes}.", string.Join(", ", changes.Select(c => $"{c.Key} {c.Value}")));
+                changes["isDefault"] = !settings.LockoutIsSet;
+                await AuditAsync(ctx, "Security.LockoutSettingsUpdated", changes);
+            }
+            return Results.Ok(LockoutView(settings));
+        });
+
         // Users and groups that may not stay signed in, whatever the setting for everyone says.
         group.MapPut("/sessions/users/{username}", async (HttpContext ctx, string username, StaySignedInRequest? request,
             IStaySignedInRepository exceptions) =>
@@ -171,6 +223,22 @@ public static class PanelSettingsEndpoints
         // Below this the panel warns.
         shortMinLength = PanelSettings.ShortPasswordMinLength
     };
+
+    private static Dictionary<string, object> LockoutView(IPanelSettings settings)
+    {
+        var view = LockoutSettings.All.ToDictionary(s => s.Name, s => Shown(s, settings.Lockout));
+        view["isDefault"] = !settings.LockoutIsSet;
+        view["defaults"] = LockoutSettings.All.ToDictionary(s => s.Name, s => Shown(s, settings.DefaultLockout));
+        view["bounds"] = LockoutSettings.All.Where(s => s.IsNumber).ToDictionary(s => s.Name, s => new { min = s.Min, max = s.Max });
+        return view;
+    }
+
+    /// <summary>The value as JSON has it: numbers and true or false as they are, the mode as a word.</summary>
+    private static object Shown(LockoutSetting setting, LockoutConfig config) =>
+        setting.Get(config) is LockoutMode ? setting.Format(config) : setting.Get(config);
+
+    /// <summary>A name from a request, short enough to repeat in the answer.</summary>
+    private static string Shown(string name) => name.Length <= 50 ? name : name[..50] + "…";
 
     private static Guid? Actor(HttpContext ctx) =>
         Guid.TryParse(ctx.User?.FindFirst("guid")?.Value, out var id) ? id : null;
