@@ -5,8 +5,8 @@ using System.Linq;
 namespace HedgehogPanel.Infrastructure.Security;
 
 /// <summary>
-/// Limits how often the current password can be guessed when a user changes their password, so
-/// someone with a session that is not theirs cannot find the password out. Guesses count for the
+/// Limits how often the current password can be guessed when a user changes their password or their
+/// two-factor authentication, so someone with a session that is not theirs cannot find the password out. Guesses count for the
 /// account, from whatever address they come, and apart from failed sign-ins: the owner can still
 /// sign in. One session may use up only a part of what the account has, so the owner can still
 /// change the password from a session of their own while somebody guesses in another.
