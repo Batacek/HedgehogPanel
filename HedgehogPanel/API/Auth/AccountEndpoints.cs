@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Security;
 using Microsoft.AspNetCore.Builder;
@@ -23,7 +24,8 @@ public static class AccountEndpoints
         // Ends every session of the user, so that nobody who got into the account stays in it, and
         // starts a new one for this browser.
         endpoints.MapPost("/api/account/password", async (HttpContext ctx, ChangePasswordRequest? req, IAccountService accounts,
-            PasswordChangeLimiter limiter, IPanelSettings settings, TimeProvider time, SecurityEventThrottle throttle) =>
+            PasswordChangeLimiter limiter, IPanelSettings settings, TimeProvider time, SecurityEventThrottle throttle,
+            TrustedClients trustedClients, HedgehogConfig config) =>
         {
             if (string.IsNullOrEmpty(req?.CurrentPassword) || string.IsNullOrEmpty(req.NewPassword))
                 return Results.BadRequest(new { error = "The current and the new password are required." });
@@ -69,6 +71,8 @@ public static class AccountEndpoints
                     await SessionCookie.IssueAsync(ctx, ctx.User.FindFirst(ClaimTypes.Name)?.Value ?? username,
                         change.State!, change.Session!, settings);
                     limiter.Reset(userId);
+                    // The account has just forgotten every client; this one knows the new password.
+                    await trustedClients.RememberAsync(ctx, change.State!, ClientNetwork.KeyOf(ctx.Connection.RemoteIpAddress, config.Security.RateLimit));
                     Logger.Information("User {Username} changed the password; every other session ended.", username);
                     await Logger.LogSecurityEventAsync(Changed(true));
                     return Results.Ok(new { success = true });

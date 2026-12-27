@@ -51,8 +51,9 @@ public interface IAccountRepository
     Task<bool> UpdatePasswordHashAsync(Guid id, string expectedHash, string passwordHash);
 
     /// <summary>
-    /// Gives an account another password, or locks it, and ends every session it has, all or
-    /// nothing. A sign-in at the same moment either has its session ended too or fails.
+    /// Gives an account another password, or locks it, ends every session it has and forgets the
+    /// addresses it signed in from, all or nothing. A sign-in at the same moment either has its
+    /// session ended too or fails.
     /// </summary>
     /// <param name="id">The GUID of the account.</param>
     /// <param name="passwordHash">The new hash, stored as given.</param>

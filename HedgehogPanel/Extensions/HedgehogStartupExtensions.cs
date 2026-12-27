@@ -146,6 +146,7 @@ public static class HedgehogStartupExtensions
         // Logical layers registration
         builder.Services.AddSingleton<IAccountRepository, AccountRepository>();
         builder.Services.AddSingleton<IUserSessionRepository, UserSessionRepository>();
+        builder.Services.AddSingleton<IKnownAddressRepository, KnownAddressRepository>();
         builder.Services.AddSingleton<IServerRepository, ServerRepository>();
         // The schema first: everything after it may rely on the current tables and columns.
         builder.Services.AddHostedService<SchemaMigrationStartup>();
@@ -312,8 +313,10 @@ public static class HedgehogStartupExtensions
         builder.Services.AddHostedService<SecurityEventThrottleFlush>();
         builder.Services.AddHostedService<AuditLogRetention>();
         builder.Services.AddHostedService<SessionCleanup>();
-        builder.Services.AddSingleton<ILockoutSettings, LockoutSettings>();
-        builder.Services.AddScoped<IAccountLockoutService, AccountLockoutService>();
+        builder.Services.AddHostedService<KnownAddressCleanup>();
+        // One instance: it keeps the failed sign-ins in memory.
+        builder.Services.AddSingleton<IAccountLockoutService, AccountLockoutService>();
+        builder.Services.AddSingleton<TrustedClients>();
 
         logger.Information("Setting up authentication and authorization...");
         // The keys that protect the session cookie and the antiforgery tokens outlive the process.
@@ -616,7 +619,7 @@ public static class HedgehogStartupExtensions
     /// take it only as Secure, for all paths and for this host alone, so no other host of the same
     /// domain can set one in its place.
     /// </summary>
-    private static string CookieName(IHostEnvironment environment, string name) =>
+    internal static string CookieName(IHostEnvironment environment, string name) =>
         environment.IsDevelopment() ? name : "__Host-" + name;
 
     /// <summary>

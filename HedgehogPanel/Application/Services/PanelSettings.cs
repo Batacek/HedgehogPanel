@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
@@ -44,6 +45,24 @@ public interface IPanelSettings
     /// <paramref name="length"/> is null. Throws <see cref="ValidationException"/> for a value out of range.
     /// </summary>
     Task SetPasswordMinLengthAsync(int? length, Guid? updatedBy);
+
+    /// <summary>What happens after failed sign-ins: each value as set in the panel, otherwise as configured.</summary>
+    LockoutConfig Lockout { get; }
+
+    /// <summary>What the configuration says, which counts for every value that is not set in the panel.</summary>
+    LockoutConfig DefaultLockout { get; }
+
+    /// <summary>Whether an administrator set any of these values in the panel.</summary>
+    bool LockoutIsSet { get; }
+
+    /// <summary>
+    /// Checks and stores the given values; the others stay as they are. Throws
+    /// <see cref="ValidationException"/>, and changes nothing, when they cannot be used together.
+    /// </summary>
+    Task SetLockoutAsync(IReadOnlyDictionary<LockoutSetting, object> values, Guid? updatedBy);
+
+    /// <summary>Goes back to the configured value for everything about failed sign-ins.</summary>
+    Task ResetLockoutAsync();
 }
 
 /// <summary>
@@ -95,6 +114,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     private int _staySignedInAllowed = DefaultStaySignedInAllowed ? 1 : 0;
     private int _passwordMinLength;
     private int _passwordMinLengthIsSet;
+    private volatile LockoutConfig _lockout;
+    private volatile bool _lockoutIsSet;
 
     /// <param name="repository">Where the settings are stored.</param>
     /// <param name="config">Has the defaults that can be configured; without it they are the built-in ones.</param>
@@ -110,6 +131,10 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
                 $"{HighestPasswordMinLength}. The default is {new PasswordConfig().MinLength}.");
         }
         _passwordMinLength = DefaultPasswordMinLength;
+
+        DefaultLockout = config?.Security.Lockout ?? new LockoutConfig();
+        LockoutSettings.Validate(DefaultLockout);
+        _lockout = DefaultLockout;
     }
 
     public int AuditRetentionDays => Volatile.Read(ref _auditRetentionDays);
@@ -123,6 +148,12 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
     public int DefaultPasswordMinLength { get; }
 
     public bool PasswordMinLengthIsSet => Volatile.Read(ref _passwordMinLengthIsSet) == 1;
+
+    public LockoutConfig Lockout => _lockout;
+
+    public LockoutConfig DefaultLockout { get; }
+
+    public bool LockoutIsSet => _lockoutIsSet;
 
     /// <summary>Why <paramref name="length"/> is not an acceptable minimum password length, or null when it is.</summary>
     public static string? CheckPasswordMinLength(int length) =>
@@ -189,6 +220,37 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         WarnAboutShortPasswords();
     }
 
+    public async Task SetLockoutAsync(IReadOnlyDictionary<LockoutSetting, object> values, Guid? updatedBy)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        LockoutConfig Apply(LockoutConfig to) => values.Aggregate(to, (config, value) => value.Key.With(config, value.Value));
+
+        var wanted = Apply(_lockout);
+        if (LockoutSettings.Check(wanted) is { } problem) throw new ValidationException(problem);
+
+        await _repository.SetAsync(values.Keys.ToDictionary(s => s.Key, s => s.Format(wanted)), updatedBy);
+        lock (_lock)
+        {
+            _version++;
+            // Not simply what was checked: another administrator may have changed other values meanwhile.
+            _lockout = Apply(_lockout);
+            _lockoutIsSet = true;
+        }
+        WarnAboutMissingAccountLimit();
+    }
+
+    public async Task ResetLockoutAsync()
+    {
+        await _repository.RemoveAsync(LockoutSettings.All.Select(s => s.Key).ToArray());
+        lock (_lock)
+        {
+            _version++;
+            _lockout = DefaultLockout;
+            _lockoutIsSet = false;
+        }
+        WarnAboutMissingAccountLimit();
+    }
+
     /// <summary>Reads every setting from the database.</summary>
     public async Task LoadAsync()
     {
@@ -200,6 +262,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         var sessionLifetime = ReadInt(stored, SessionLifetimeKey, DefaultSessionLifetimeHours, CheckSessionLifetimeHours);
         var staySignedIn = ReadBool(stored, StaySignedInAllowedKey, DefaultStaySignedInAllowed);
         var passwordMinLength = ReadInt(stored, PasswordMinLengthKey, DefaultPasswordMinLength, CheckPasswordMinLength);
+        var lockout = ReadLockout(stored);
 
         lock (_lock)
         {
@@ -209,6 +272,8 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
             Volatile.Write(ref _staySignedInAllowed, staySignedIn ? 1 : 0);
             Volatile.Write(ref _passwordMinLength, passwordMinLength);
             Volatile.Write(ref _passwordMinLengthIsSet, stored.ContainsKey(PasswordMinLengthKey) ? 1 : 0);
+            _lockout = lockout;
+            _lockoutIsSet = LockoutSettings.All.Any(s => stored.ContainsKey(s.Key));
         }
     }
 
@@ -217,6 +282,7 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         // Before the panel serves requests: a setting that tightens security must hold from the start.
         await LoadAsync();
         WarnAboutShortPasswords();
+        WarnAboutMissingAccountLimit();
         await base.StartAsync(cancellationToken);
     }
 
@@ -227,6 +293,14 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
 
         Logger.Warning("New passwords may be as short as {MinLength} character(s). Allow less than {Short} only for " +
                        "development; short passwords are easy to guess.", length, ShortPasswordMinLength);
+    }
+
+    private void WarnAboutMissingAccountLimit()
+    {
+        if (_lockout.AccountLimitEnabled) return;
+
+        Logger.Warning("Failed sign-ins are limited for each address only. Somebody with many addresses can go on " +
+                       "guessing the password of one account from all of them.");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -250,6 +324,22 @@ public sealed class PanelSettings : BackgroundService, IPanelSettings
         {
             // Shutting down.
         }
+    }
+
+    private LockoutConfig ReadLockout(IReadOnlyDictionary<string, string> stored)
+    {
+        var lockout = DefaultLockout;
+        foreach (var setting in LockoutSettings.All)
+        {
+            if (!stored.TryGetValue(setting.Key, out var text)) continue;
+
+            var changed = setting.Parse(text) is { } value ? setting.With(lockout, value) : null;
+            if (changed != null && setting.Check(changed) == null)
+                lockout = changed;
+            else
+                Logger.Warning("The stored panel setting {Key} is not acceptable ({Value}); using {Default}.", setting.Key, text, setting.Get(DefaultLockout));
+        }
+        return lockout;
     }
 
     private static bool ReadBool(IReadOnlyDictionary<string, string> stored, string key, bool fallback)

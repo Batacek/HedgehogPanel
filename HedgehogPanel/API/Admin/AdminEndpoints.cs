@@ -202,12 +202,12 @@ public static class AdminEndpoints
             return Results.Ok(new { success = true });
         }).RequireAuthorization();
 
-        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
+        group.MapPost("/users/{username}/unlock", async (HttpContext ctx, string username, UnlockUserRequest? req, IAccountLockoutService lockoutService, HedgehogConfig config) =>
         {
             if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
-            if (string.IsNullOrWhiteSpace(req?.ClientIp)) return Results.BadRequest(new { error = "Client IP required" });
-            // Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
-            if (ClientNetwork.KeyOfTyped(req.ClientIp, config.Security.RateLimit) is not { } client)
+            // Without an address, everywhere. Lockouts count by the same key as the sign-in: with IPv6 networks grouped, the network.
+            var client = req?.ClientIp is { } typed ? ClientNetwork.KeyOfTyped(typed, config.Security.RateLimit) : null;
+            if (req?.ClientIp != null && client == null)
                 return Results.BadRequest(new { error = "Client IP must be an IP address." });
             
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -215,7 +215,8 @@ public static class AdminEndpoints
             var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
-            await lockoutService.UnlockAccountAsync(username.Trim(), client);
+            if (client != null) lockoutService.Unlock(username.Trim(), client);
+            else lockoutService.UnlockEverywhere(username.Trim());
 
             await Logger.LogSecurityEventAsync(new SecurityEvent(
                 "User.Unlocked",
@@ -224,7 +225,7 @@ public static class AdminEndpoints
                 ip,
                 userAgent,
                 true,
-                new { username = username.Trim(), unlockedIp = client, performedBy = "admin" }
+                new { username = username.Trim(), unlockedIp = client ?? "all", performedBy = "admin" }
             ));
 
             return Results.Ok(new { success = true });
@@ -282,43 +283,6 @@ public static class AdminEndpoints
             if (ok) dataProvider.InvalidateServer(guid);
             return ok ? Results.Ok(new { success = true }) : Results.NotFound(new { error = "Server not found." });
         }).RequireAuthorization();;
-
-        // Account lockout policy (runtime-adjustable via panel settings)
-        group.MapGet("/settings/lockout", (ILockoutSettings settings) =>
-            Results.Ok(new
-            {
-                maxFailedAttempts = settings.MaxFailedAttempts,
-                lockoutMinutes = (int)settings.LockoutDuration.TotalMinutes
-            })).RequireAuthorization();
-
-        group.MapPut("/settings/lockout", async (HttpContext ctx, UpdateLockoutSettingsRequest req, ILockoutSettings settings) =>
-        {
-            if (req is null) return Results.BadRequest(new { error = "Request body is required." });
-            if (req.MaxFailedAttempts < 1 || req.MaxFailedAttempts > 100)
-                return Results.BadRequest(new { error = "Max failed attempts must be between 1 and 100." });
-            if (req.LockoutMinutes < 1 || req.LockoutMinutes > 1440)
-                return Results.BadRequest(new { error = "Lockout duration must be between 1 and 1440 minutes." });
-
-            settings.Update(req.MaxFailedAttempts, req.LockoutMinutes);
-
-            var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var actorGuidClaim = ctx.User?.FindFirst("guid")?.Value;
-            Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
-            await Logger.LogSecurityEventAsync(new SecurityEvent(
-                "Security.LockoutSettingsUpdated",
-                null,
-                actorGuid,
-                ip,
-                ctx.Request.Headers["User-Agent"],
-                true,
-                new { req.MaxFailedAttempts, req.LockoutMinutes }));
-
-            return Results.Ok(new
-            {
-                maxFailedAttempts = settings.MaxFailedAttempts,
-                lockoutMinutes = (int)settings.LockoutDuration.TotalMinutes
-            });
-        }).RequireAuthorization();
 
         // Groups
         group.MapGet("/groups", async (IGroupService groupService) =>
@@ -424,8 +388,7 @@ public static class AdminEndpoints
     public record CreateUserRequest(string Username, string Email, string Password, string? FirstName, string? MiddleName, string? LastName);
     public record CreateServerRequest(string Name, string? Description, string? OwnerUsername);
     public record SetPasswordRequest(string? NewPassword);
-    public record UnlockUserRequest(string ClientIp);
-    public record UpdateLockoutSettingsRequest(int MaxFailedAttempts, int LockoutMinutes);
+    public record UnlockUserRequest(string? ClientIp);
     public record CreateGroupRequest(string Name, string? Description);
     public record AddGroupMemberRequest(string Username, int Priority);
 }

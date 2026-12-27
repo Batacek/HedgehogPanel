@@ -14,6 +14,9 @@ public interface IPanelSettingsRepository
     /// <param name="updatedBy">The administrator who made the change, when known.</param>
     Task SetAsync(string key, string value, Guid? updatedBy);
 
-    /// <summary>Deletes what is stored under <paramref name="key"/>, so the setting has its default again.</summary>
-    Task RemoveAsync(string key);
+    /// <summary>Stores several settings that belong together, all or none of them.</summary>
+    Task SetAsync(IReadOnlyDictionary<string, string> values, Guid? updatedBy);
+
+    /// <summary>Deletes what is stored under <paramref name="keys"/>, so these settings have their defaults again.</summary>
+    Task RemoveAsync(params string[] keys);
 }

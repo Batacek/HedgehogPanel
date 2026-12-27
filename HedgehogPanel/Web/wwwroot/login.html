@@ -82,7 +82,10 @@
         errServer:'Server error. Please try again.',
         errNet:   'Unable to contact the server.',
         errRate:  'Too many requests. Please wait before trying again.',
+        errLocked:'Too many failed attempts. The account is locked for now.',
+        errWait:  'Too many failed attempts. Please wait before you try again.',
         lblLocked:'Locked',
+        lblWait:  'Wait',
         lblRate:  'Rate limited',
       },
       cs: {
@@ -100,7 +103,10 @@
         errServer:'Chyba serveru. Zkuste to prosím znovu.',
         errNet:   'Nelze se spojit se serverem.',
         errRate:  'Příliš mnoho požadavků. Chvíli počkejte.',
+        errLocked:'Příliš mnoho neúspěšných pokusů. Účet je teď uzamčený.',
+        errWait:  'Příliš mnoho neúspěšných pokusů. Chvíli počkejte.',
         lblLocked:'Uzamčeno',
+        lblWait:  'Počkejte',
         lblRate:  'Omezeno',
       }
     };
@@ -223,13 +229,14 @@
           if (res.status === 423) {
             const data = await res.json().catch(() => ({}));
             const remain = (data && typeof data.lockoutTimeRemaining === 'string') ? data.lockoutTimeRemaining : null;
-            showError((data && data.error) || 'Account locked due to too many failed attempts.');
+            const slowedDown = !!(data && data.slowedDown);
+            showError(slowedDown ? i18n[currentLang].errWait : i18n[currentLang].errLocked);
             let seconds = 0;
             if (remain && /\d{2}:\d{2}/.test(remain)) {
               const [m,s] = remain.split(':').map(x => parseInt(x,10));
               seconds = (m*60 + s) || 0;
             }
-            if (seconds > 0) disableWithCountdown(seconds, i18n[currentLang].lblLocked);
+            if (seconds > 0) disableWithCountdown(seconds, slowedDown ? i18n[currentLang].lblWait : i18n[currentLang].lblLocked);
             return;
           }
 

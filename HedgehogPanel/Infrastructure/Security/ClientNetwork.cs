@@ -17,11 +17,14 @@ public static class ClientNetwork
     public const int MinIpv6PrefixLength = 32;
     public const int MaxIpv6PrefixLength = 128;
 
+    /// <summary>The key of clients without an address, all of them together.</summary>
+    public const string Unknown = "unknown";
+
     /// <summary>The key the limits count <paramref name="address"/> by.</summary>
     public static string KeyOf(IPAddress? address, RateLimitConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (address is null) return "unknown";
+        if (address is null) return Unknown;
         if (!config.GroupIpv6Networks) return address.ToString();
 
         if (address.IsIPv4MappedToIPv6) return address.MapToIPv4().ToString();
@@ -40,7 +43,7 @@ public static class ClientNetwork
     public static string KeyOf(string? address, RateLimitConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (string.IsNullOrWhiteSpace(address)) return "unknown";
+        if (string.IsNullOrWhiteSpace(address)) return Unknown;
         return IPAddress.TryParse(address.Trim(), out var parsed) ? KeyOf(parsed, config) : address.Trim();
     }
 
