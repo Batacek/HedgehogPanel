@@ -236,6 +236,7 @@ public class AccountRepository : IAccountRepository
         await UserSessionRepository.EndAllAsync(npgsqlConn, transaction, id, reason);
         // Whoever knew the old password may have signed in from one of them.
         await KnownAddressRepository.ForgetAllAsync(npgsqlConn, transaction, id);
+        await TwoFactorRepository.OutdateWrongCodesAsync(npgsqlConn, transaction, id);
         if (newSession != null) await UserSessionRepository.InsertAsync(npgsqlConn, transaction, newSession);
         var state = await ReadSessionStateAsync(npgsqlConn, transaction, id);
         await transaction.CommitAsync();
@@ -303,7 +304,8 @@ public class AccountRepository : IAccountRepository
                                     OR EXISTS (SELECT 1 FROM user_groups ug
                                                JOIN groups g ON g.uuid = ug.group_uuid
                                                WHERE ug.user_uuid = u.uuid AND g.stay_signed_in_denied),
-                                    s.last_seen_at, s.revoked_at IS NOT NULL, s.revoked_reason
+                                    s.last_seen_at, s.revoked_at IS NOT NULL, s.revoked_reason,
+                                    (SELECT t.uuid FROM user_totp t WHERE t.user_uuid = u.uuid)
                              FROM users u
                              LEFT JOIN user_sessions s ON s.uuid = @session AND s.user_uuid = u.uuid
                              WHERE u.uuid = @id";
@@ -317,7 +319,8 @@ public class AccountRepository : IAccountRepository
         var session = reader.IsDBNull(4)
             ? null
             : new StoredSession(reader.GetFieldValue<DateTimeOffset>(4), reader.GetBoolean(5), reader.IsDBNull(6) ? null : reader.GetString(6));
-        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), session);
+        return new AccountSessionState(id, reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), session,
+            reader.IsDBNull(7) ? null : reader.GetGuid(7));
     }
 
     private async Task<Group[]> LoadUserGroupsAsync(Guid userGuid, NpgsqlConnection connection)
