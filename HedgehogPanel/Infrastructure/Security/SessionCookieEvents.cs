@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Repositories;
@@ -15,10 +17,10 @@ namespace HedgehogPanel.Infrastructure.Security;
 /// session settings. The cookie only proves what was true at sign-in; it is refused, and removed
 /// from the browser, when its session was signed out or is not stored, and the session ends here
 /// when its account has since been deleted, locked or changed (password, username, membership
-/// in the admin group), when it is older than the session lifetime set now, or when it stays
-/// signed in although that is no longer allowed for the account. API requests that are not
-/// allowed get a status code instead of a redirect. Everything else the cookie handler does
-/// stays as it was.
+/// in the admin group), when it is older than the session lifetime set now, when it stays
+/// signed in although that is no longer allowed for the account, or when it does not stay signed
+/// in and was not used for the idle timeout set now. API requests that are not allowed get a
+/// status code instead of a redirect. Everything else the cookie handler does stays as it was.
 /// </summary>
 public sealed class SessionCookieEvents : CookieAuthenticationEvents
 {
@@ -33,6 +35,10 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
     private readonly IPanelSettings _settings;
     private readonly SecurityEventThrottle _throttle;
     private readonly TimeProvider _time;
+
+    // When a session was used, until the database has it: writing it may take a while or fail, and
+    // that must not sign out someone who is using the panel. At most one entry for each session.
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _unrecordedUse = new();
 
     // Made with the instance, which the application's own container creates, so security
     // events go to that application's database.
@@ -75,6 +81,8 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
             return;
         }
 
+        // Before reading the database: an entry goes only after the time is there, so one of them has it.
+        _unrecordedUse.TryGetValue(sessionId, out var unrecordedUse);
         AccountSessionState? state;
         try
         {
@@ -105,6 +113,8 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
             await EndAsync(context, id, "account changed", sessionId);
         else if (persistent && !SessionPolicy.MayStaySignedIn(_settings, state))
             await EndAsync(context, id, "stay signed in not allowed", sessionId);
+        else if (!persistent && SessionPolicy.IsIdleTooLong(LastUse(session, unrecordedUse), now, _settings))
+            await EndAsync(context, id, "inactive", sessionId);
         else if (now - session.LastSeenAt >= LastSeenInterval)
             // Not awaited: the request does not depend on it.
             _ = TouchAsync(sessionId, now);
@@ -139,11 +149,25 @@ public sealed class SessionCookieEvents : CookieAuthenticationEvents
 
     private static bool IsApi(HttpContext http) => http.Request.Path.StartsWithSegments("/api");
 
+    /// <summary>
+    /// The latest time the session may have been used. A request within a minute of the recorded
+    /// one is not recorded, so that minute counts for the user: the session ends up to a minute
+    /// late, never early.
+    /// </summary>
+    private static DateTimeOffset LastUse(StoredSession session, DateTimeOffset unrecorded)
+    {
+        var recorded = session.LastSeenAt + LastSeenInterval;
+        return recorded > unrecorded ? recorded : unrecorded;
+    }
+
     private async Task TouchAsync(Guid sessionId, DateTimeOffset now)
     {
+        _unrecordedUse[sessionId] = now;
         try
         {
             await _sessions.TouchAsync(sessionId, now, now - LastSeenInterval);
+            // Unless a later request has put its own time there.
+            _unrecordedUse.TryRemove(new KeyValuePair<Guid, DateTimeOffset>(sessionId, now));
         }
         catch (Exception ex)
         {
