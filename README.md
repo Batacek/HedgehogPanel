@@ -140,6 +140,10 @@ A production panel without an administrator sends every visitor to `/html/setup.
 
 `create.sql` no longer seeds accounts or servers, only the `admin` and `default` groups.
 
+### Creating users
+
+An administrator creates further accounts under **Administration → Users** (`POST /api/admin/users` with `username`, `email` and `password`, and optionally `firstName`, `middleName`, `lastName` and `group`). With `group`, the new user is a member of that group from the start. The group has to exist, and its name has to be written exactly as it is, apart from white space around it; otherwise nothing is created. Without it the user is in no group. Members of the group `admin`, in whatever letter case it is named, are administrators and can do everything. The audit log records each new account as `User.Created`, with its name and group.
+
 ---
 ## Host names and cross-origin access
 
