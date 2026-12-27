@@ -59,6 +59,18 @@
           <button class="btn primary" type="submit" id="lbl-submit">Sign in</button>
         </form>
 
+        <!-- The second step, for accounts with two-factor authentication -->
+        <form id="code-form" novalidate hidden>
+          <div class="field">
+            <label for="code" id="lbl-code">Code from your authenticator app</label>
+            <input class="input" id="code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric" autocapitalize="characters" spellcheck="false" required />
+          </div>
+          <div id="code-error" class="error-msg" role="alert"></div>
+          <button class="btn primary" type="submit" id="lbl-code-submit">Continue</button>
+          <button class="btn" type="button" id="code-kind">Use a recovery code instead</button>
+          <button class="btn" type="button" id="code-back">Back</button>
+        </form>
+
         <!-- Shown only when the panel runs in demo mode -->
         <div class="ext-help" id="lbl-help" hidden>
           Demo credentials: <code>admin</code> / <code>admin123</code>
@@ -91,6 +103,26 @@
         lblLocked:'Locked',
         lblWait:  'Wait',
         lblRate:  'Rate limited',
+        codeHeading: 'Second step',
+        codeSub:     'Your password is right. This account is also protected by a code from your phone.',
+        recoverySub: 'Enter one of the recovery codes you saved. Each works once.',
+        code:        'Code from your authenticator app',
+        recovery:    'Recovery code',
+        codeSubmit:  'Continue',
+        toRecovery:  'Use a recovery code instead',
+        toCode:      'Use the code from the app instead',
+        back:        'Back',
+        errCodeEmpty:'Please enter the code.',
+        errCode: {
+          NotACode:      'The code has six digits.',
+          NotARecovery:  'A recovery code has 16 letters and digits, in four groups.',
+          Wrong:         'The code is wrong. Check that the time on your phone is right.',
+          WrongRecovery: 'The recovery code is wrong, or has been used already.',
+          AlreadyUsed:   'This code has been used already. Wait for the next one.',
+          TooManyWrong:  'Too many wrong codes. Wait before you try another one, or use a recovery code.',
+          CannotCheck:   'The panel cannot check codes of your app at the moment. Use a recovery code, or ask an administrator.',
+          SignInExpired: 'Your sign-in has expired. Enter your password again.',
+        },
       },
       cs: {
         title:    'Přihlášení · Hedgehog Panel',
@@ -114,10 +146,44 @@
         lblLocked:'Uzamčeno',
         lblWait:  'Počkejte',
         lblRate:  'Omezeno',
+        codeHeading: 'Druhý krok',
+        codeSub:     'Heslo je správné. Tento účet chrání ještě kód z telefonu.',
+        recoverySub: 'Zadejte jeden ze záložních kódů, které jste si uložili. Každý platí jednou.',
+        code:        'Kód z ověřovací aplikace',
+        recovery:    'Záložní kód',
+        codeSubmit:  'Pokračovat',
+        toRecovery:  'Použít záložní kód',
+        toCode:      'Použít kód z aplikace',
+        back:        'Zpět',
+        errCodeEmpty:'Zadejte prosím kód.',
+        errCode: {
+          NotACode:      'Kód má šest číslic.',
+          NotARecovery:  'Záložní kód má 16 písmen a číslic ve čtyřech skupinách.',
+          Wrong:         'Kód není správný. Zkontrolujte, jestli jde na telefonu správně čas.',
+          WrongRecovery: 'Záložní kód není správný, nebo už byl použitý.',
+          AlreadyUsed:   'Tento kód už byl použitý. Počkejte na další.',
+          TooManyWrong:  'Příliš mnoho chybných kódů. Před dalším pokusem počkejte, nebo použijte záložní kód.',
+          CannotCheck:   'Panel teď nemůže ověřit kódy z aplikace. Použijte záložní kód, nebo se obraťte na administrátora.',
+          SignInExpired: 'Přihlášení vypršelo. Zadejte znovu heslo.',
+        },
       }
     };
 
     let currentLang = localStorage.getItem('hp-lang') || 'en';
+
+    // Which form is shown: the password, the code of the app, or a recovery code.
+    let step = 'password';
+
+    function showStepTexts() {
+      const t = i18n[currentLang];
+      const recovery = step === 'recovery';
+      document.getElementById('lbl-heading').textContent     = step === 'password' ? t.heading : t.codeHeading;
+      document.getElementById('lbl-sub').textContent         = step === 'password' ? t.sub : recovery ? t.recoverySub : t.codeSub;
+      document.getElementById('lbl-code').textContent        = recovery ? t.recovery : t.code;
+      document.getElementById('lbl-code-submit').textContent = t.codeSubmit;
+      document.getElementById('code-kind').textContent       = recovery ? t.toCode : t.toRecovery;
+      document.getElementById('code-back').textContent       = t.back;
+    }
 
     function setLang(lang) {
       if (!i18n[lang]) return;
@@ -136,6 +202,7 @@
       document.getElementById('lbl-help').innerHTML       = t.help;
       document.getElementById('lbl-tagline').innerHTML    = t.tagline;
       document.getElementById('lbl-subline').textContent  = t.subline;
+      showStepTexts();
 
       document.querySelectorAll('.lang-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.lang === lang);
@@ -173,10 +240,55 @@
       const form = document.getElementById('login-form');
       const errorEl = document.getElementById('error');
       const btn = form.querySelector('button[type="submit"]');
+      const codeForm = document.getElementById('code-form');
+      const codeInput = document.getElementById('code');
+      const codeErrorEl = document.getElementById('code-error');
+      const codeBtn = document.getElementById('lbl-code-submit');
       let countdownTimer = null;
 
       const showError = (msg) => { errorEl.textContent = msg || 'Invalid username or password.'; errorEl.style.display = 'block'; };
       const clearError = () => { errorEl.textContent = ''; errorEl.style.display = 'none'; };
+      const showCodeError = (msg) => { codeErrorEl.textContent = msg || ''; codeErrorEl.style.display = msg ? 'block' : 'none'; };
+
+      const post = (url, body) => {
+        const xsrfToken = document.cookie.split('; ')
+          .find(row => row.startsWith('XSRF-TOKEN='))
+          ?.split('=')
+          .slice(1)
+          .join('=');
+        return fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': xsrfToken || ''
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify(body)
+        });
+      };
+
+      const showStep = (next) => {
+        step = next;
+        const recovery = next === 'recovery';
+        form.hidden = next !== 'password';
+        codeForm.hidden = next === 'password';
+        showStepTexts();
+        showCodeError('');
+        codeInput.value = '';
+        // A recovery code has letters, and the phone must not offer the code of a message for it.
+        codeInput.inputMode = recovery ? 'text' : 'numeric';
+        codeInput.autocomplete = recovery ? 'off' : 'one-time-code';
+        codeInput.maxLength = recovery ? 32 : 10;
+        if (next !== 'password') { codeInput.focus(); return; }
+        const password = document.getElementById('password');
+        password.value = '';
+        password.focus();
+      };
+
+      const waitFor = (seconds) => {
+        const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+        return (h ? [h, m, s] : [m, s]).map(n => String(n).padStart(2, '0')).join(':');
+      };
 
       const disableWithCountdown = (seconds, baseLabel) => {
         if (!Number.isFinite(seconds) || seconds <= 0) return;
@@ -213,24 +325,12 @@
         const staySignedIn = !document.getElementById('stay-wrap').hidden && document.getElementById('stay-signed-in').checked;
         if (!username || !password) { showError(i18n[currentLang].errBoth); return; }
 
-        const xsrfToken = document.cookie.split('; ')
-          .find(row => row.startsWith('XSRF-TOKEN='))
-          ?.split('=')
-          .slice(1)
-          .join('=');
-
         try {
-          const res = await fetch('/api/login', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': xsrfToken || ''
-            },
-            credentials: 'same-origin',
-            body: JSON.stringify({ username, password, staySignedIn })
-          });
+          const res = await post('/api/login', { username, password, staySignedIn });
           if (res.ok) {
-            window.location.href = '/';
+            const data = await res.json().catch(() => ({}));
+            if (data.twoFactorRequired) showStep('code');
+            else window.location.href = '/';
             return;
           }
 
@@ -272,9 +372,50 @@
         }
       });
 
+      codeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (codeBtn.disabled) return;
+        const t = i18n[currentLang];
+        const recovery = step === 'recovery';
+        const code = codeInput.value.trim();
+        showCodeError('');
+        if (!code) { showCodeError(t.errCodeEmpty); return; }
+
+        // Sent twice, the same code would count as a wrong one the second time.
+        codeBtn.disabled = true;
+        let done = false;
+        try {
+          const res = await post('/api/login/two-factor', { code });
+          if (res.ok) {
+            done = true;
+            window.location.href = '/';
+            return;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (data.failure === 'SignInExpired') {
+            showStep('password');
+            showError(t.errCode.SignInExpired);
+            return;
+          }
+          const failure = recovery ? { NotACode: 'NotARecovery', Wrong: 'WrongRecovery' }[data.failure] || data.failure : data.failure;
+          const wait = data.retryAfterSeconds > 0 ? ` ${t.lblWait}: ${waitFor(data.retryAfterSeconds)}` : '';
+          showCodeError((t.errCode[failure]
+            || (res.status === 429 ? t.errRate : res.status === 403 && data.httpsRequired ? t.errHttps : t.errServer)) + wait);
+          codeInput.select();
+        } catch (err) {
+          showCodeError(t.errNet);
+        } finally {
+          if (!done) codeBtn.disabled = false;
+        }
+      });
+
+      document.getElementById('code-kind').addEventListener('click', () => showStep(step === 'recovery' ? 'code' : 'recovery'));
+      document.getElementById('code-back').addEventListener('click', () => { clearError(); showStep('password'); });
+
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && document.activeElement === document.body) {
-          form.requestSubmit();
+          (step === 'password' ? form : codeForm).requestSubmit();
         }
       });
     })();
