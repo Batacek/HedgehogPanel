@@ -175,6 +175,30 @@ public sealed class SchemaMigrator
                 PRIMARY KEY (user_uuid, client)
             );
             CREATE INDEX IF NOT EXISTS idx_user_known_addresses_last ON user_known_addresses(last_signed_in_at);
+            """),
+
+        new(9, "Two-factor authentication: secrets of authenticator apps, recovery codes and wrong codes", """
+            CREATE TABLE IF NOT EXISTS user_totp (
+                user_uuid UUID PRIMARY KEY REFERENCES users(uuid) ON DELETE CASCADE,
+                uuid UUID NOT NULL,
+                secret TEXT NOT NULL,
+                last_step BIGINT NOT NULL,
+                enabled_at TIMESTAMPTZ NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS user_recovery_codes (
+                user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                code_hash VARCHAR(64) NOT NULL,
+                PRIMARY KEY (user_uuid, code_hash)
+            );
+            CREATE TABLE IF NOT EXISTS user_wrong_codes (
+                uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                allowance VARCHAR(80) NOT NULL,
+                client VARCHAR(64) NOT NULL,
+                failed_at TIMESTAMPTZ NOT NULL,
+                with_old_password BOOLEAN NOT NULL DEFAULT false
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_wrong_codes_user ON user_wrong_codes(user_uuid, failed_at);
             """)
     ];
 
