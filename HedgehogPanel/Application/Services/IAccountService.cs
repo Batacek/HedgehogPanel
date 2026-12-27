@@ -75,13 +75,15 @@ public interface IAccountService
     /// <param name="firstName">The first name of the account holder. Optional.</param>
     /// <param name="middleName">The middle name of the account holder. Optional.</param>
     /// <param name="lastName">The last name of the account holder. Optional.</param>
+    /// <param name="group">A group the new account is a member of from the start. Optional.</param>
     /// <returns>
     /// The created <see cref="Account"/> instance containing account details.
     /// </returns>
     /// <exception cref="Exception">
     /// Thrown when the account creation process fails.
     /// </exception>
-    Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null);
+    /// <exception cref="HedgehogPanel.Domain.Exceptions.EntityNotFoundException">The group no longer exists; nothing was created.</exception>
+    Task<Account> CreateAccountAsync(string username, string email, string password, string? firstName = null, string? middleName = null, string? lastName = null, Group? group = null);
 
     /// <summary>
     /// Updates the details of an existing account asynchronously.
