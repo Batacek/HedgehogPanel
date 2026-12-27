@@ -20,7 +20,7 @@ namespace HedgehogPanel.Extensions;
 public sealed class HttpsRequiredMetadata;
 
 /// <summary>
-/// Passwords and setup codes only over HTTPS: outside Development, plain HTTP gets neither the
+/// Passwords and codes only over HTTPS: outside Development, plain HTTP gets neither the
 /// pages that ask for them nor an answer from the endpoints that take them. The pages matter
 /// most, because a password that reaches an endpoint has already travelled in plain text.
 /// </summary>
@@ -32,7 +32,7 @@ public static class HttpsRequirement
     // Longer than any host name with a port. With AllowedHosts "*" the client chooses the text.
     private const int MaxLoggedHostLength = 255;
 
-    /// <summary>For every endpoint that takes a password or shows a form for one.</summary>
+    /// <summary>For every endpoint that takes a password or a code, shows a secret, or shows a form for one of them.</summary>
     public static TBuilder RequireHttps<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new HttpsRequiredMetadata());
 
