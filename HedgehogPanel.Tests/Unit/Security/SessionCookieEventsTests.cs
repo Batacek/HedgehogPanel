@@ -31,6 +31,7 @@ public class SessionCookieEventsTests
     private readonly Mock<IPanelSettings> _settings = new();
     private readonly SecurityEventThrottle _throttle = new();
     private readonly TestTimeProvider _time = new();
+    private SessionCookieEvents? _events;
 
     public SessionCookieEventsTests()
     {
@@ -51,7 +52,8 @@ public class SessionCookieEventsTests
         return context;
     }
 
-    private SessionCookieEvents Events() => new(_accounts.Object, _sessions.Object, _settings.Object, _throttle, _time);
+    /// <summary>The same instance throughout a test, as in the application.</summary>
+    private SessionCookieEvents Events() => _events ??= new(_accounts.Object, _sessions.Object, _settings.Object, _throttle, _time);
 
     private Claim[] SignedInAs(AccountSessionState state, bool staySignedIn = false, TimeSpan? ago = null) =>
     [
@@ -338,6 +340,71 @@ public class SessionCookieEventsTests
         _sessions.Setup(s => s.TouchAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>()))
             .Throws(new DatabaseException("down", new Exception()));
         AssertKept(await ValidateAsync(SignedInAs(Admin)));
+    }
+
+    [Fact]
+    public async Task ASessionNotUsedForDays_IsKept_WhenNoIdleTimeoutIsSet()
+    {
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow().AddDays(-6)) });
+
+        AssertKept(await ValidateAsync(SignedInAs(Admin, ago: TimeSpan.FromDays(6))));
+    }
+
+    // Recorded is the last use to a minute, so the session has to go unused for a minute more
+    // before it is certain that nobody used it for 15 minutes.
+    [Theory]
+    [InlineData(15 * 60 + 59, false)]
+    [InlineData(15 * 60 + 60, true)]
+    public async Task ASessionNotUsedForTheIdleTimeout_IsEnded_AndNotBefore(int secondsSinceLastSeen, bool ended)
+    {
+        _settings.SetupGet(s => s.IdleTimeoutMinutes).Returns(15);
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow().AddSeconds(-secondsSinceLastSeen)) });
+
+        var context = await ValidateAsync(SignedInAs(Admin, ago: TimeSpan.FromHours(1)));
+
+        if (ended)
+        {
+            AssertEnded(context);
+            AssertRevoked("inactive");
+        }
+        else
+        {
+            AssertKept(context);
+            AssertNothingRevoked();
+        }
+        _sessions.Verify(s => s.TouchAsync(SessionId, It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>()), ended ? Times.Never() : Times.Once());
+    }
+
+    [Fact]
+    public async Task ASessionThatStaysSignedIn_HasNoIdleTimeout()
+    {
+        _settings.SetupGet(s => s.IdleTimeoutMinutes).Returns(15);
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow().AddDays(-2)) });
+
+        AssertKept(await ValidateAsync(SignedInAs(Admin, staySignedIn: true, ago: TimeSpan.FromDays(3))));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASessionInUse_IsNotEndedForInactivity_WhenItsUseCannotBeRecorded(bool theWriteFails)
+    {
+        _settings.SetupGet(s => s.IdleTimeoutMinutes).Returns(15);
+        _sessions.Setup(s => s.TouchAsync(It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>()))
+            .Returns(theWriteFails ? Task.FromException(new DatabaseException("down", new Exception())) : new TaskCompletionSource().Task);
+        // The database goes on saying this, however often the session is used.
+        Stored(Admin with { Session = new StoredSession(_time.GetUtcNow()) });
+        var claims = SignedInAs(Admin);
+
+        for (var i = 0; i < 5; i++)
+        {
+            _time.Advance(TimeSpan.FromMinutes(14));
+            AssertKept(await ValidateAsync(claims));
+        }
+
+        _time.Advance(TimeSpan.FromMinutes(15));
+        AssertEnded(await ValidateAsync(claims));
+        AssertRevoked("inactive");
     }
 
     [Theory]
