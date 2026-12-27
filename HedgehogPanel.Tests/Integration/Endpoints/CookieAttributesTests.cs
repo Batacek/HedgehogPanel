@@ -62,7 +62,7 @@ public class CookieAttributesTests : IClassFixture<ProductionCookiesWebApplicati
         _development = development;
     }
 
-    // Plain HTTP too: that is what the panel sees behind a proxy that does not say HTTPS or that it does not trust.
+    // Plain HTTP too: that is what the panel sees on localhost, and behind a proxy that does not say HTTPS or that it does not trust.
     [Theory]
     [InlineData("https")]
     [InlineData("http")]
