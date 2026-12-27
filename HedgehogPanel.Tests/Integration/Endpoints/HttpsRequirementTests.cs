@@ -202,9 +202,14 @@ public class HttpsRequirementTests : IClassFixture<HttpsRequiredWebApplicationFa
 
     [Theory]
     [InlineData("POST", "/api/login")]
+    [InlineData("POST", "/api/login/two-factor")]
     [InlineData("POST", "/api/setup/start")]
     [InlineData("POST", "/api/setup/complete")]
     [InlineData("POST", "/api/account/password")]
+    [InlineData("POST", "/api/account/two-factor/setup")]
+    [InlineData("POST", "/api/account/two-factor/enable")]
+    [InlineData("POST", "/api/account/two-factor/disable")]
+    [InlineData("POST", "/api/account/two-factor/recovery-codes")]
     [InlineData("POST", "/api/admin/users")]
     [InlineData("PUT", "/api/admin/users/alice/password")]
     public async Task RequestsWithAPassword_AreRefused_WithoutBeingRead(string method, string path)
@@ -417,8 +422,8 @@ public class HttpsRequirementSettingsTests(PostgreSqlFixture db)
 }
 
 /// <summary>
-/// Which endpoints are refused over plain HTTP. A new endpoint that takes a password but forgets
-/// <c>RequireHttps()</c> is caught here.
+/// Which endpoints are refused over plain HTTP. A new endpoint that takes a password or a code but
+/// forgets <c>RequireHttps()</c> is caught here.
 /// </summary>
 [Collection("IntegrationTests")]
 public class HttpsRequiredEndpointsTests(HedgehogWebApplicationFactory factory) : IClassFixture<HedgehogWebApplicationFactory>
@@ -428,8 +433,13 @@ public class HttpsRequiredEndpointsTests(HedgehogWebApplicationFactory factory) 
         "GET /html/login.html",
         "GET /html/setup.html",
         "POST /api/account/password",
+        "POST /api/account/two-factor/disable",
+        "POST /api/account/two-factor/enable",
+        "POST /api/account/two-factor/recovery-codes",
+        "POST /api/account/two-factor/setup", // answers with the secret of the app
         "POST /api/admin/users",
         "POST /api/login",
+        "POST /api/login/two-factor",
         "POST /api/setup/complete",
         "POST /api/setup/start", // the setup code
         "PUT /api/admin/users/{username}/password"
@@ -442,27 +452,37 @@ public class HttpsRequiredEndpointsTests(HedgehogWebApplicationFactory factory) 
     }
 
     [Fact]
-    public void EveryEndpointThatTakesAPassword_IsRefusedOverPlainHttp()
+    public void EveryEndpointThatTakesAPasswordOrACode_IsRefusedOverPlainHttp()
     {
-        var taking = Endpoints().Where(TakesAPassword).ToList();
+        var taking = Endpoints().Where(TakesASecret).ToList();
         var forgotten = taking.Where(e => !IsRefused(e)).Select(Describe).ToList();
 
         // Finds the ones there are, or it would not find a new one either.
         Assert.Contains("POST /api/login", taking.Select(Describe));
         Assert.Contains("PUT /api/admin/users/{username}/password", taking.Select(Describe));
+        Assert.Contains("POST /api/login/two-factor", taking.Select(Describe));
+        Assert.Contains("POST /api/account/two-factor/enable", taking.Select(Describe));
         Assert.True(forgotten.Count == 0,
-            $"These endpoints take a password, but answer over plain HTTP: {string.Join(", ", forgotten)}. Add .RequireHttps().");
+            $"These endpoints take a password or a code, but answer over plain HTTP: {string.Join(", ", forgotten)}. Add .RequireHttps().");
     }
 
-    /// <summary>Whether something in the request's body, or in the objects inside it, is named like a password.</summary>
-    private static bool TakesAPassword(RouteEndpoint endpoint) =>
-        endpoint.Metadata.GetMetadata<IAcceptsMetadata>()?.RequestType is { } body && HasPassword(body, []);
+    /// <summary>
+    /// A daemon's pairing code. It works once, for a panel that reaches the daemon, and says nothing
+    /// about anyone's account.
+    /// </summary>
+    private const string PairingEndpoint = "POST /api/nodes/{id}/register";
 
-    private static bool HasPassword(Type type, HashSet<Type> seen) =>
+    /// <summary>Whether something in the request's body, or in the objects inside it, is named like a password or a code.</summary>
+    private static bool TakesASecret(RouteEndpoint endpoint) =>
+        Describe(endpoint) != PairingEndpoint &&
+        endpoint.Metadata.GetMetadata<IAcceptsMetadata>()?.RequestType is { } body && HasSecret(body, []);
+
+    private static bool HasSecret(Type type, HashSet<Type> seen) =>
         type.Assembly == typeof(Program).Assembly && seen.Add(type) &&
         type.GetProperties().Any(p => p.Name.Contains("password", StringComparison.OrdinalIgnoreCase)
+                                      || p.Name.EndsWith("code", StringComparison.OrdinalIgnoreCase)
                                       || new[] { p.PropertyType, p.PropertyType.GetElementType() }.Concat(p.PropertyType.GetGenericArguments())
-                                          .Any(t => t != null && HasPassword(t, seen)));
+                                          .Any(t => t != null && HasSecret(t, seen)));
 
     private static bool IsRefused(RouteEndpoint endpoint) => endpoint.Metadata.GetMetadata<HttpsRequiredMetadata>() != null;
 
