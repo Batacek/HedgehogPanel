@@ -148,7 +148,7 @@ public class SecurityConfig
     public HttpsConfig Https { get; set; } = new();
 
     /// <summary>
-    /// The key that encrypts secrets the panel keeps in the database, such as daemon tokens:
+    /// The key that encrypts secrets the panel keeps in the database, daemon tokens and two-factor secrets:
     /// 32 bytes, Base64. When empty, it is read from <see cref="SecretKeyFile"/>.
     /// </summary>
     public string? SecretKey { get; set; }
