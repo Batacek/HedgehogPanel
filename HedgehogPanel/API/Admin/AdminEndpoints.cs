@@ -133,7 +133,9 @@ public static class AdminEndpoints
         group.MapDelete("/users/{username}", async (HttpContext ctx, string username, IAccountService accountService, IDataProvider dataProvider) =>
         {
             if (string.IsNullOrWhiteSpace(username)) return Results.BadRequest(new { error = "Username required" });
-            if (string.Equals(username, "admin", StringComparison.OrdinalIgnoreCase))
+            // First of all, so that what is checked is what gets deleted.
+            username = username.Trim();
+            if (DefaultAccounts.IsAdminUser(username))
                 return Results.BadRequest(new { error = "Cannot delete built-in admin user." });
             
             var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -142,10 +144,10 @@ public static class AdminEndpoints
             Guid? actorGuid = actorGuidClaim != null ? Guid.Parse(actorGuidClaim) : null;
 
             // Find user first to get GUID
-            var acc = await accountService.GetAccountByUsernameAsync(username.Trim());
+            var acc = await accountService.GetAccountByUsernameAsync(username);
             Guid? targetGuid = acc?.Guid;
 
-            var ok = await accountService.DeleteAccountAsync(username.Trim());
+            var ok = await accountService.DeleteAccountAsync(username);
 
             if (ok)
             {
@@ -157,7 +159,7 @@ public static class AdminEndpoints
                     ip,
                     userAgent,
                     true,
-                    new { username = username.Trim(), performedBy = "admin" }
+                    new { username, performedBy = "admin" }
                 ));
             }
 
@@ -362,10 +364,12 @@ public static class AdminEndpoints
         group.MapDelete("/groups/{name}", async (string name, IGroupService groupService) =>
         {
             if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest(new { error = "Group name required." });
-            if (string.Equals(name, "admin", StringComparison.OrdinalIgnoreCase))
+            // First of all, so that what is checked is what gets deleted.
+            name = name.Trim();
+            if (DefaultAccounts.IsAdminGroup(name))
                 return Results.BadRequest(new { error = "The 'admin' group cannot be deleted." });
 
-            var ok = await groupService.DeleteGroupByNameAsync(name.Trim());
+            var ok = await groupService.DeleteGroupByNameAsync(name);
             return ok ? Results.Ok(new { success = true }) : Results.NotFound(new { error = "Group not found." });
         }).RequireAuthorization();
 
