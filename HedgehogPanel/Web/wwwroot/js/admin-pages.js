@@ -48,14 +48,62 @@ const NotAvailableBanner = ({
 const AdminUsersPage = () => {
   const t = useT();
   const [note, setNote] = React.useState(null);
-  const submit = e => {
+  const [busy, setBusy] = React.useState(false);
+  /* Counts created users: each one gives the form a new key, which empties it, and draws the list again. */
+  const [created, setCreated] = React.useState(0);
+  /* From window, where the groups page puts the groups it has just changed. */
+  const groups = window.GROUPS;
+  /* Never simply the first group, which may be the one of administrators. */
+  const usualGroup = groups.some(g => g.name === "default") ? "default" : "";
+  const [group, setGroup] = React.useState(usualGroup);
+  const submit = async e => {
     e.preventDefault();
+    if (busy) return;
+    const fields = Object.fromEntries(new FormData(e.target));
+    const problem = newPasswordProblem(t, fields.password, fields.repeated);
+    if (problem) {
+      setNote({
+        tone: "danger",
+        text: problem
+      });
+      return;
+    }
+    setBusy(true);
+    setNote(null);
+    const res = await window.__hh_api("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({
+        username: fields.username,
+        email: fields.email,
+        password: fields.password,
+        firstName: fields.firstName,
+        middleName: fields.middleName,
+        lastName: fields.lastName,
+        group: group || null
+      })
+    }).catch(() => null);
+    if (res && res.status === 401) {
+      window.__hh_to_login();
+      return;
+    }
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (!res || !res.ok) {
+      setBusy(false);
+      setNote({
+        tone: "danger",
+        text: data.error || t("admin.users.create.failed")
+      });
+      return;
+    }
+    /* The user exists now, whether or not the list can be read again. */
+    await window.__hh_load_data().catch(() => {});
+    setBusy(false);
+    setGroup(usualGroup);
+    setCreated(n => n + 1);
     setNote({
       tone: "success",
-      text: t("admin.users.created")
+      text: t("admin.users.created").replace("{username}", data.username)
     });
-    setTimeout(() => setNote(null), 3500);
-    e.target.reset();
   };
   return /*#__PURE__*/React.createElement("div", {
     className: "page"
@@ -96,7 +144,7 @@ const AdminUsersPage = () => {
     className: "sub mono"
   }, "@", u.username)))), /*#__PURE__*/React.createElement("td", null, u.email), /*#__PURE__*/React.createElement("td", null, u.isAdmin ? /*#__PURE__*/React.createElement(Pill, {
     tone: "accent"
-  }, "admin") : /*#__PURE__*/React.createElement(Pill, null, u.group)), /*#__PURE__*/React.createElement("td", {
+  }, "admin") : /*#__PURE__*/React.createElement(Pill, null, u.group || t("admin.users.create.nogroup"))), /*#__PURE__*/React.createElement("td", {
     className: "mono"
   }, fmtAbs(u.createdAt)), /*#__PURE__*/React.createElement("td", {
     className: "actions"
@@ -128,6 +176,7 @@ const AdminUsersPage = () => {
       marginTop: -6
     }
   }, t("admin.users.create.h")), /*#__PURE__*/React.createElement("form", {
+    key: created,
     onSubmit: submit,
     style: {
       display: "flex",
@@ -136,62 +185,105 @@ const AdminUsersPage = () => {
       marginTop: 12
     }
   }, note && /*#__PURE__*/React.createElement("div", {
-    className: "note " + note.tone
+    className: "note " + note.tone,
+    role: note.tone === "danger" ? "alert" : "status"
   }, note.text), /*#__PURE__*/React.createElement("div", {
     className: "form-grid"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("common.username")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "create-user-username"
+  }, t("common.username")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "create-user-username",
     name: "username",
+    // Somebody else's account: nothing the browser knows about this one belongs here.
+    autoComplete: "off",
     required: true,
     placeholder: "jnovak"
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("common.email")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "create-user-email"
+  }, t("common.email")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "create-user-email",
     name: "email",
     type: "email",
+    autoComplete: "off",
     maxLength: 254,
     required: true,
     placeholder: "j@example.com"
   }))), /*#__PURE__*/React.createElement("div", {
+    className: "form-grid"
+  }, /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("common.password")), /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "create-user-password"
+  }, t("common.password")), /*#__PURE__*/React.createElement("input", {
     className: "input",
+    id: "create-user-password",
     name: "password",
     type: "password",
+    // Not "current-password": the browser would fill in the administrator's own.
+    autoComplete: "new-password",
     required: true
   })), /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "create-user-repeated"
+  }, t("acct.confirm_pw")), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    id: "create-user-repeated",
+    name: "repeated",
+    type: "password",
+    autoComplete: "new-password",
+    required: true
+  }))), /*#__PURE__*/React.createElement("div", {
     className: "form-grid cols-3"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.first")), /*#__PURE__*/React.createElement("input", {
     className: "input",
     name: "firstName",
+    autoComplete: "off",
     maxLength: 100
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.middle")), /*#__PURE__*/React.createElement("input", {
     className: "input",
     name: "middleName",
+    autoComplete: "off",
     maxLength: 100
   })), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, t("common.last")), /*#__PURE__*/React.createElement("input", {
     className: "input",
     name: "lastName",
+    autoComplete: "off",
     maxLength: 100
   }))), /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", null, t("common.group")), /*#__PURE__*/React.createElement("select", {
+  }, /*#__PURE__*/React.createElement("label", {
+    htmlFor: "create-user-group"
+  }, t("common.group")), /*#__PURE__*/React.createElement("select", {
     className: "select",
-    name: "group"
-  }, GROUPS.map(g => /*#__PURE__*/React.createElement("option", {
-    key: g.uuid
-  }, g.name)))), /*#__PURE__*/React.createElement("button", {
+    id: "create-user-group",
+    value: group,
+    onChange: e => setGroup(e.target.value)
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, t("admin.users.create.nogroup")), groups.map(g => /*#__PURE__*/React.createElement("option", {
+    key: g.uuid,
+    value: g.name
+  }, g.name)))), group.toLowerCase() === "admin" && /*#__PURE__*/React.createElement("div", {
+    // The server ignores the case of this name too when it decides who is an administrator.
+    className: "note warn",
+    role: "status"
+  }, t("admin.users.create.admin")), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
-    type: "submit"
+    type: "submit",
+    disabled: busy
   }, /*#__PURE__*/React.createElement(Icon, {
     name: "plus",
     size: 14
