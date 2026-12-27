@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using HedgehogPanel.Application.Repositories;
 using HedgehogPanel.Application.Persistence;
 using HedgehogPanel.Domain.Entities;
+using HedgehogPanel.Domain.Exceptions;
 using Npgsql;
 using NpgsqlTypes;
 using HedgehogPanel.Infrastructure.Exceptions;
@@ -131,9 +132,11 @@ public class AccountRepository : IAccountRepository
          using var conn = await _connectionFactory.CreateConnectionAsync();
          if (conn is not NpgsqlConnection npgsqlConn) throw new InvalidOperationException("Expected NpgsqlConnection");
          
+         // Undone when it is left without the commit at the end.
+         await using var transaction = await npgsqlConn.BeginTransactionAsync();
          const string sql = @"INSERT INTO users (uuid, username, email, password_hash, firstname, middlename, lastname)
                                VALUES (@id, @u, @e, @p, @f, @m, @l)";
-         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
+         await using var cmd = new NpgsqlCommand(sql, npgsqlConn, transaction);
          cmd.Parameters.AddWithValue("@id", account.Guid);
          cmd.Parameters.AddWithValue("@u", account.Username);
          cmd.Parameters.AddWithValue("@e", account.Email);
@@ -141,8 +144,22 @@ public class AccountRepository : IAccountRepository
          cmd.Parameters.AddWithValue("@f", (object?)account.FirstName ?? DBNull.Value);
          cmd.Parameters.AddWithValue("@m", (object?)account.MiddleName ?? DBNull.Value);
          cmd.Parameters.AddWithValue("@l", (object?)account.LastName ?? DBNull.Value);
+         if (await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) == 0) return false;
 
-         return await DbExceptionGuard.ExecuteAsync(() => cmd.ExecuteNonQueryAsync()) > 0;
+         foreach (var group in account.Groups)
+         {
+             // Read from the table, so a group deleted since it was looked up adds no row.
+             await using var member = new NpgsqlCommand(
+                 "INSERT INTO user_groups (user_uuid, group_uuid, priority) SELECT @id, uuid, @priority FROM groups WHERE uuid = @group", npgsqlConn, transaction);
+             member.Parameters.AddWithValue("@id", account.Guid);
+             member.Parameters.AddWithValue("@group", group.Guid);
+             member.Parameters.AddWithValue("@priority", (int)group.Priority);
+             if (await DbExceptionGuard.ExecuteAsync(() => member.ExecuteNonQueryAsync()) == 0)
+                 throw new EntityNotFoundException("Group", group.Guid);
+         }
+
+         await transaction.CommitAsync();
+         return true;
     }
 
     public async Task<bool> UpdateAsync(Account account, string? newPasswordHash = null)
