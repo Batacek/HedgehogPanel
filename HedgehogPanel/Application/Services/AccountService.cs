@@ -134,6 +134,9 @@ public class AccountService : IAccountService
 
     public async Task<bool> DeleteAccountAsync(string username)
     {
+        if (DefaultAccounts.IsAdminUser(username))
+            throw new ValidationException("The built-in admin user cannot be deleted.");
+
         var account = await _accountRepository.GetByUsernameAsync(username);
         if (account == null) return false;
         var deleted = await _accountRepository.DeleteAsync(account.Guid);
