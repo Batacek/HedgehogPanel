@@ -815,7 +815,7 @@ const AdminPermissionsPage = () => {
 const AUDIT_CATEGORIES = {
   all: null,
   auth: ["User.Login.Success", "User.Login.Failed", "User.Login.Blocked", "User.Logout", "User.PasswordChanged", "User.AddressRemembered", "User.Login.RateLimited"],
-  security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.EventsSuppressed", "Session.Revoked"],
+  security: ["Security.AccountLockout", "Security.RateLimited", "Security.UnauthorizedAccessAttempt", "Security.HttpsRequired", "Security.EventsSuppressed", "Session.Revoked"],
   admin: ["User.Created", "User.Deleted", "User.Unlocked", "User.PasswordSet", "User.StaySignedInChanged", "Group.StaySignedInChanged", "Security.LockoutSettingsUpdated", "Security.AuditRetentionUpdated", "Security.SessionSettingsUpdated", "Security.PasswordSettingsUpdated", "Daemon.AuthorityAdded", "Daemon.AuthorityRemoved", "Node.Created", "Node.Updated", "Node.Deleted", "Node.Paired", "Node.KeyTrusted"],
   system: ["Setup.Started", "Setup.CodeRejected", "Setup.Completed", "Audit.Pruned"]
 };
@@ -836,6 +836,7 @@ const AUDIT_DECORATION = {
   "Security.AccountLockout": { ico: "lock", tone: "danger" },
   "Security.RateLimited": { ico: "clock", tone: "warn" },
   "Security.UnauthorizedAccessAttempt": { ico: "shield", tone: "danger" },
+  "Security.HttpsRequired": { ico: "shield", tone: "warn" },
   "Security.EventsSuppressed": { ico: "filter", tone: "warn" },
   "Session.Revoked": { ico: "log_out", tone: "warn" },
   "Security.LockoutSettingsUpdated": { ico: "settings", tone: "default" },
