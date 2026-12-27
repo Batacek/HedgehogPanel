@@ -165,6 +165,16 @@ public sealed class SchemaMigrator
                     END;
                 END LOOP;
             END $$;
+            """),
+
+        new(8, "Accounts: the addresses each one signed in from, which a lockout of the account leaves alone", """
+            CREATE TABLE IF NOT EXISTS user_known_addresses (
+                user_uuid UUID NOT NULL REFERENCES users(uuid) ON DELETE CASCADE,
+                client VARCHAR(64) NOT NULL,
+                last_signed_in_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (user_uuid, client)
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_known_addresses_last ON user_known_addresses(last_signed_in_at);
             """)
     ];
 
