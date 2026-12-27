@@ -27,6 +27,16 @@ public class SessionStampTests
         Assert.NotEqual(stamp, SessionStamp.Of(State with { Username = "alice2" }));
         Assert.NotEqual(stamp, SessionStamp.Of(State with { PasswordHash = State.PasswordHash + "x" }));
         Assert.NotEqual(stamp, SessionStamp.Of(State with { IsAdmin = false }));
+        Assert.NotEqual(stamp, SessionStamp.Of(State with { TwoFactorId = Guid.NewGuid() }));
+        // Off and on again is a change too.
+        Assert.NotEqual(SessionStamp.Of(State with { TwoFactorId = Guid.NewGuid() }), SessionStamp.Of(State with { TwoFactorId = Guid.NewGuid() }));
+    }
+
+    [Fact]
+    public void WithoutTwoFactorAuthentication_TheStampIsTheOneFromBeforeThereWasAny()
+    {
+        // Otherwise updating the panel would sign everybody out.
+        Assert.Equal("daOTAYZa_fpC7rz7fdWhPGTYn_JyLg3T-6pcDdxSpRU", SessionStamp.Of(State));
     }
 
     [Fact]
