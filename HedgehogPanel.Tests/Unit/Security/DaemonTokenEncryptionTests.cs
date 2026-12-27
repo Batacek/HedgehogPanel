@@ -14,6 +14,7 @@ public sealed class DaemonTokenEncryptionTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "hh-secret-" + Guid.NewGuid().ToString("N"));
     private readonly Mock<INodeRepository> _nodes = new();
+    private readonly Mock<ITwoFactorRepository> _twoFactor = new();
 
     private string KeyFile => Path.Combine(_directory, "secret-key");
 
@@ -27,7 +28,7 @@ public sealed class DaemonTokenEncryptionTests : IDisposable
     {
         var key = NewKey();
 
-        await new DaemonTokenEncryption(key, _nodes.Object).StartAsync(CancellationToken.None);
+        await new DaemonTokenEncryption(key, _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None);
 
         Assert.True(File.Exists(KeyFile));
         Assert.Equal(SecretKey.KeyBytes, key.Key.Length);
@@ -41,10 +42,10 @@ public sealed class DaemonTokenEncryptionTests : IDisposable
     public async Task OnTheNextStart_ReusesTheKeyFile()
     {
         var first = NewKey();
-        await new DaemonTokenEncryption(first, _nodes.Object).StartAsync(CancellationToken.None);
+        await new DaemonTokenEncryption(first, _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None);
         var second = NewKey();
 
-        await new DaemonTokenEncryption(second, _nodes.Object).StartAsync(CancellationToken.None);
+        await new DaemonTokenEncryption(second, _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None);
 
         Assert.Equal(first.Key, second.Key);
     }
@@ -55,16 +56,32 @@ public sealed class DaemonTokenEncryptionTests : IDisposable
         _nodes.Setup(n => n.CountProtectedTokensAsync()).ReturnsAsync(2);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new DaemonTokenEncryption(NewKey(), _nodes.Object).StartAsync(CancellationToken.None));
+            new DaemonTokenEncryption(NewKey(), _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None));
 
         Assert.Contains("Restore the key file", error.Message);
         Assert.False(File.Exists(KeyFile));
     }
 
     [Fact]
+    public async Task WithAMissingKey_ButTwoFactorSecrets_RefusesToStart_EvenWithoutAnyNode()
+    {
+        // A new key would leave nobody who has two-factor authentication able to sign in with the app.
+        _twoFactor.Setup(t => t.CountSecretsAsync()).ReturnsAsync(3);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new DaemonTokenEncryption(NewKey(), _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None));
+
+        Assert.Contains("3 user(s) have two-factor secrets", error.Message);
+        Assert.Contains("Restore the key file", error.Message);
+        Assert.Contains("DELETE FROM user_totp", error.Message);
+        Assert.False(File.Exists(KeyFile));
+        _nodes.Verify(n => n.ProtectPlainTokensAsync(), Times.Never);
+    }
+
+    [Fact]
     public async Task EncryptsTokensLeftInPlainText()
     {
-        await new DaemonTokenEncryption(NewKey(), _nodes.Object).StartAsync(CancellationToken.None);
+        await new DaemonTokenEncryption(NewKey(), _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None);
 
         _nodes.Verify(n => n.ProtectPlainTokensAsync(), Times.Once);
     }
@@ -74,7 +91,7 @@ public sealed class DaemonTokenEncryptionTests : IDisposable
     {
         var key = NewKey(Convert.ToBase64String(new byte[SecretKey.KeyBytes]));
 
-        await new DaemonTokenEncryption(key, _nodes.Object).StartAsync(CancellationToken.None);
+        await new DaemonTokenEncryption(key, _nodes.Object, _twoFactor.Object).StartAsync(CancellationToken.None);
 
         Assert.Equal(new byte[SecretKey.KeyBytes], key.Key);
         Assert.False(File.Exists(KeyFile));
