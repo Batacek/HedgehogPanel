@@ -112,6 +112,58 @@ public class PanelSettingsTests
 
         Assert.Equal(168, settings.SessionLifetimeHours);
         Assert.True(settings.StaySignedInAllowed);
+        Assert.Equal(0, settings.IdleTimeoutMinutes);
+    }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("5", 5)]
+    [InlineData("1440", 1440)]
+    [InlineData("4", 0)]
+    [InlineData("1441", 0)]
+    [InlineData("-15", 0)]
+    [InlineData("soon", 0)]
+    public async Task AStoredIdleTimeout_IsUsed_UnlessItIsOutOfBounds(string stored, int expected)
+    {
+        var settings = Settings(new() { [PanelSettings.IdleTimeoutKey] = stored });
+
+        await settings.LoadAsync();
+
+        Assert.Equal(expected, settings.IdleTimeoutMinutes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(1440)]
+    public async Task AValidIdleTimeout_IsStoredAndUsed_AndStaysWhenNoneIsGiven(int minutes)
+    {
+        var settings = Settings(new() { [PanelSettings.IdleTimeoutKey] = "30" });
+        await settings.LoadAsync();
+
+        await settings.SetSessionSettingsAsync(8, true, null, minutes);
+        await settings.SetSessionSettingsAsync(9, true, null);
+
+        Assert.Equal(minutes, settings.IdleTimeoutMinutes);
+        _repository.Verify(r => r.SetAsync(PanelSettings.IdleTimeoutKey, It.IsAny<string>(), It.IsAny<Guid?>()), Times.Once);
+        _repository.Verify(r => r.SetAsync(PanelSettings.IdleTimeoutKey, minutes.ToString(), null), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(1441)]
+    [InlineData(-1)]
+    public async Task AnIdleTimeoutOutOfBounds_IsRefused_AndNothingChanges(int minutes)
+    {
+        var settings = Settings();
+
+        await Assert.ThrowsAsync<ValidationException>(() => settings.SetSessionSettingsAsync(8, false, null, minutes));
+
+        Assert.Equal(PanelSettings.DefaultSessionLifetimeHours, settings.SessionLifetimeHours);
+        Assert.True(settings.StaySignedInAllowed);
+        Assert.Equal(0, settings.IdleTimeoutMinutes);
+        _repository.Verify(r => r.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid?>()), Times.Never);
     }
 
     [Fact]
