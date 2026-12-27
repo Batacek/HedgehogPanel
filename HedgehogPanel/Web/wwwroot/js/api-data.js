@@ -150,16 +150,25 @@ let CURRENT_USER = null;
 window.__hh_csrf = () =>
   (document.cookie.split("; ").find(r => r.startsWith("XSRF-TOKEN=")) || "=").split("=").slice(1).join("=");
 
-/* fetch() wrapper that always carries credentials + the CSRF token (JSON body by default). */
-window.__hh_api = (url, opts = {}) => {
+/* fetch() wrapper that always carries credentials + the CSRF token (JSON body by default).
+   Once the session is over it opens the sign-in page instead of answering. */
+window.__hh_api = async (url, opts = {}) => {
   const headers = Object.assign({ "X-CSRF-Token": window.__hh_csrf() }, opts.headers || {});
   if (opts.body != null && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-  return fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+  const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+  /* A change gets 400 then, not 401: the CSRF token, which belonged to the session, is checked
+     first. Other mistakes give 400 too, so ask who is signed in. */
+  const check = res.status === 400 ? await fetch("/api/me", { credentials: "same-origin" }).catch(() => res) : res;
+  if (check.status !== 401) return res;
+  window.__hh_to_login(true);
+  /* Never settles: the page is about to go, so nobody has to handle this answer. */
+  return new Promise(() => {});
 };
 
-/* The API answers 401 once the session is over; only signing in again helps then. */
-window.__hh_to_login = () => {
-  window.location.href = "/html/login.html";
+/* The API answers 401 once the session is over; only signing in again helps then. The sign-in
+   page says so when the session ended by itself. */
+window.__hh_to_login = ended => {
+  window.location.href = "/html/login.html" + (ended ? "?ended" : "");
 };
 
 /* Load groups (admin only) together with their members from the backend. */
@@ -203,7 +212,7 @@ window.__hh_load_data = async () => {
 
   /* /api/me — current user identity */
   if (meR.status === "fulfilled" && meR.value.status === 401) {
-    window.__hh_to_login();
+    window.__hh_to_login(true);
     /* Never settles: the page is about to go, so nothing should be drawn without a user. */
     return new Promise(() => {});
   }
