@@ -1345,14 +1345,8 @@ const AdminSettingsPage = ({
       lang: defaultLang
     });
     setSaveError("");
-    const csrf = (document.cookie.split("; ").find(r => r.startsWith("XSRF-TOKEN=")) || "=").split("=").slice(1).join("=");
-    const put = (url, body) => fetch(url, {
+    const put = (url, body) => window.__hh_api(url, {
       method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrf
-      },
-      credentials: "same-origin",
       body: JSON.stringify(body)
     });
     const problems = [];
@@ -1843,16 +1837,20 @@ const PasswordSettingsCard = () => {
   }, t("btn.save")))));
 };
 
-/* Sessions: how long they last, whether users may stay signed in, and who may not.
+/* Sessions: how long they last, also without activity, whether users may stay signed in, and who may not.
    Saved on their own, like the certificate authorities below. */
 const SessionSettingsCard = () => {
   const t = useT();
   const h = React.createElement;
   const [hours, setHours] = React.useState("168");
+  /* Empty, so the form cannot be saved, until the settings are loaded: 0 would turn it off. */
+  const [idle, setIdle] = React.useState("");
   const [allowed, setAllowed] = React.useState(true);
   const [bounds, setBounds] = React.useState({
     min: 1,
-    max: 2160
+    max: 2160,
+    idleMin: 5,
+    idleMax: 1440
   });
   const [users, setUsers] = React.useState([]);
   const [groups, setGroups] = React.useState([]);
@@ -1862,10 +1860,13 @@ const SessionSettingsCard = () => {
   const [note, setNote] = React.useState(null);
   const apply = d => {
     setHours(String(d.lifetimeHours));
+    setIdle(String(d.idleTimeoutMinutes));
     setAllowed(!!d.staySignedInAllowed);
     setBounds({
       min: d.minLifetimeHours,
-      max: d.maxLifetimeHours
+      max: d.maxLifetimeHours,
+      idleMin: d.minIdleTimeoutMinutes,
+      idleMax: d.maxIdleTimeoutMinutes
     });
     setUsers(d.deniedUsers || []);
     setGroups(d.deniedGroups || []);
@@ -1893,7 +1894,8 @@ const SessionSettingsCard = () => {
       method: "PUT",
       body: JSON.stringify({
         lifetimeHours: Number.isFinite(n) ? n : null,
-        staySignedInAllowed: allowed
+        staySignedInAllowed: allowed,
+        idleTimeoutMinutes: parseInt(idle, 10)
       })
     }).catch(() => null);
     setBusy(false);
@@ -1978,6 +1980,21 @@ const SessionSettingsCard = () => {
   }), h("span", {
     className: "help"
   }, t("admin.sessions.lifetime.h").replace("{max}", bounds.max))), h("div", {
+    className: "field"
+  }, h("label", {
+    htmlFor: "session-idle"
+  }, t("admin.sessions.idle")), h("input", {
+    className: "input",
+    id: "session-idle",
+    type: "number",
+    required: true,
+    min: "0",
+    max: String(bounds.idleMax),
+    value: idle,
+    onChange: e => setIdle(e.target.value)
+  }), h("span", {
+    className: "help"
+  }, t("admin.sessions.idle.h").replace("{min}", bounds.idleMin).replace("{max}", bounds.idleMax))), h("div", {
     className: "field",
     style: {
       justifyContent: "center"
