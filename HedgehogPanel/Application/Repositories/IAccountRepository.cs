@@ -91,11 +91,13 @@ public interface IAccountRepository
     Task<IReadOnlyList<Account>> ListAsync(int limit, int offset);
 
     /// <summary>
-    /// Asynchronously creates a new account with the specified details and stores it in the repository.
+    /// Asynchronously creates a new account with the specified details and stores it in the repository,
+    /// together with its membership in <see cref="Account.Groups"/>, all or nothing.
     /// </summary>
     /// <param name="account">The account entity containing details of the new account to be created.</param>
     /// <param name="passwordHash">The password hash, stored as given (see <see cref="HedgehogPanel.Application.Services.IPasswordHasher"/>).</param>
     /// <returns>A task representing the asynchronous operation. The result of the task is true if the account was successfully created; otherwise, false.</returns>
+    /// <exception cref="HedgehogPanel.Domain.Exceptions.EntityNotFoundException">One of the groups does not exist.</exception>
     Task<bool> CreateAsync(Account account, string passwordHash);
 
     /// <summary>
