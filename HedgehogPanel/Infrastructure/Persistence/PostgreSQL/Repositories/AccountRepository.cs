@@ -155,6 +155,8 @@ public class AccountRepository : IAccountRepository
         sql += " WHERE uuid = @id";
         
         if (account.RowVersion > 0) sql += " AND xmin::text::int = @v";
+        // As in SetPasswordAsync: an account with another password knows no addresses.
+        if (newPasswordHash != null) sql = "WITH forgotten AS (DELETE FROM user_known_addresses WHERE user_uuid = @id) " + sql;
 
         await using var cmd = new NpgsqlCommand(sql, npgsqlConn);
         cmd.Parameters.AddWithValue("@u", account.Username);
@@ -215,6 +217,8 @@ public class AccountRepository : IAccountRepository
         if (!await StorePasswordHashAsync(npgsqlConn, transaction, id, passwordHash, expectedHash)) return null;
 
         await UserSessionRepository.EndAllAsync(npgsqlConn, transaction, id, reason);
+        // Whoever knew the old password may have signed in from one of them.
+        await KnownAddressRepository.ForgetAllAsync(npgsqlConn, transaction, id);
         if (newSession != null) await UserSessionRepository.InsertAsync(npgsqlConn, transaction, newSession);
         var state = await ReadSessionStateAsync(npgsqlConn, transaction, id);
         await transaction.CommitAsync();
