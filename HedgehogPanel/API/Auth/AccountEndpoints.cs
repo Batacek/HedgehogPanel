@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using HedgehogPanel.Application.Contracts.Logging;
 using HedgehogPanel.Application.Services;
+using HedgehogPanel.Extensions;
 using HedgehogPanel.Infrastructure.Configuration;
 using HedgehogPanel.Infrastructure.Logging;
 using HedgehogPanel.Infrastructure.Security;
@@ -94,6 +95,7 @@ public static class AccountEndpoints
                     return Results.Conflict(new { error = "The password was changed in the meantime. Sign in again.", failure });
             }
         })
+        .RequireHttps()
         .RequireRateLimiting(RateLimitPolicy);
 
         return endpoints;
