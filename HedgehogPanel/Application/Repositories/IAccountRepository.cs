@@ -7,13 +7,16 @@ namespace HedgehogPanel.Application.Repositories;
 
 /// <summary>
 /// What a signed-in session depends on. When any of the first four change, such as the password
-/// or membership in the admin group, sessions signed in before the change end.
+/// or membership in the admin group, or <see cref="TwoFactorId"/> does, sessions signed in before
+/// the change end. <see cref="TwoFactorId"/> is null while the account signs in with its password
+/// alone, and another one each time two-factor authentication is turned on.
 /// <see cref="StaySignedInDenied"/> is whether the account, or a group it is in, may not keep a
 /// session after the browser closes; it ends only such sessions. <see cref="Session"/> is the
 /// session that was asked for, or null when this account has no such session.
 /// </summary>
 public sealed record AccountSessionState(
-    Guid Id, string Username, string PasswordHash, bool IsAdmin, bool StaySignedInDenied = false, StoredSession? Session = null);
+    Guid Id, string Username, string PasswordHash, bool IsAdmin, bool StaySignedInDenied = false, StoredSession? Session = null,
+    Guid? TwoFactorId = null);
 
 public interface IAccountRepository
 {
