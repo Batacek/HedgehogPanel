@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace HedgehogPanel.Application.Services;
@@ -27,6 +28,17 @@ public static class DefaultAccounts
     ];
 
     public static DefaultAccount Admin => All[0];
+
+    /// <summary>
+    /// Whether <paramref name="username"/> is the built-in administrator, who cannot be deleted. White
+    /// space around the name and letter case do not matter, so every way of writing it is covered.
+    /// </summary>
+    public static bool IsAdminUser(string? username) =>
+        string.Equals(username?.Trim(), Admin.Username, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="name"/> is the group of administrators, which cannot be deleted, however it is written.</summary>
+    public static bool IsAdminGroup(string? name) =>
+        string.Equals(name?.Trim(), AdminGroup, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Sample servers, owned by the demo administrator.</summary>
     public static readonly IReadOnlyList<SampleServer> Servers =
